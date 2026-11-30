@@ -2,3 +2,5 @@
 /dist/
 /go.work
 /go.work.sum
+/HSP-Tuya
+/plugin-tuya
