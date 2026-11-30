@@ -215,3 +215,38 @@ func TestThrottlingKeepsTheStateOnlyForAWhile(t *testing.T) {
 		t.Error("the staleness was not reset by the success")
 	}
 }
+
+// TestNewDeviceGetsNoFreshnessWindow: a device that was never read
+// successfully is stale at once when the cloud throttles.
+func TestNewDeviceGetsNoFreshnessWindow(t *testing.T) {
+	b, out, epoch, _ := testBridge(t)
+	fx := fxDoor()
+	b.sync(epoch, []deviceEntry{entryOf(t, fxSocket()), entryOf(t, fx)}, map[string]*specSet{"door1": specsOf(t, fx)})
+	for i := 1; i <= failuresBeforeUnavailable; i++ {
+		b.throttled(b.tickets([]string{"door1"}, epoch)["door1"])
+		want := pluginsdk.Unknown
+		if i == failuresBeforeUnavailable {
+			want = pluginsdk.Unavailable
+		}
+		if got := out.state("door1/doorcontact_state"); (want == pluginsdk.Unavailable) != (got.Avail == pluginsdk.Unavailable) {
+			t.Fatalf("round %d: %+v", i, got)
+		}
+	}
+	if st := out.state("door1/doorcontact_state"); st.Reason != reasonCloudError {
+		t.Errorf("reason = %q", st.Reason)
+	}
+	if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+		t.Error("the device with a successful read was affected")
+	}
+}
+
+// TestUnticketedThrottlingKeepsTickets: ageing the not-yet-polled devices
+// takes no ticket, so a command's re-read for one of them still applies.
+func TestUnticketedThrottlingKeepsTickets(t *testing.T) {
+	b, out, epoch, _ := testBridge(t)
+	reread := b.tickets([]string{"plug1"}, epoch)["plug1"] // the re-read starts
+	b.throttledUnticketed([]string{"plug1"}, epoch)        // a throttled round ages the device meanwhile
+	if !b.update(reread, nil, map[string]any{"switch_1": false}, nil) || switchOn(out, "switch_1") != false {
+		t.Error("the re-read was discarded by the throttled round")
+	}
+}

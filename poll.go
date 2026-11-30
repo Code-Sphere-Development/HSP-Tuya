@@ -156,9 +156,10 @@ func (h *handler) cycle(ctx context.Context, cl *client, listDue bool, epoch int
 			h.failed(ctx, epoch, "device status", err)
 			if rateLimited(err) {
 				// the cloud only throttles: the devices keep their state for a while
-				for _, tk := range h.b.tickets(ids[start:], epoch) {
-					h.b.throttled(tk)
+				for _, id := range chunk {
+					h.b.throttled(tickets[id])
 				}
+				h.b.throttledUnticketed(ids[start+len(chunk):], epoch)
 				return listed, true
 			}
 			for _, id := range chunk {

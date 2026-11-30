@@ -30,7 +30,7 @@ type devState struct {
 	done   int                // ticket number of the newest read or command applied (or of the device's creation)
 	fails  int                // consecutive failed reads
 	cmd    *pendingCmd        // DPs set by the last command, for a short while
-	lastOK time.Time          // of the last successful status read (or of the device's creation)
+	lastOK time.Time          // of the last successful status read; zero before the first
 }
 
 // pendingCmd are the DP values a command set. Tuya often still answers with
@@ -141,7 +141,7 @@ func (b *bridge) sync(epoch int, list []deviceEntry, specs map[string]*specSet) 
 		listed[e.ID] = true
 		ds := b.devs[e.ID]
 		if ds == nil {
-			ds = &devState{online: e.Online, sent: map[string]string{}, done: b.seq, lastOK: b.now()}
+			ds = &devState{online: e.Online, sent: map[string]string{}, done: b.seq}
 			b.devs[e.ID] = ds
 		}
 		ds.entry = e
@@ -234,7 +234,29 @@ func (b *bridge) throttled(t ticket) {
 		return
 	}
 	ds.done = t.seq
-	if b.now().Sub(ds.lastOK) >= maxStaleness {
+	b.ageThrottled(ds)
+}
+
+// throttledUnticketed is throttled for devices that were not asked for in
+// this round: it takes no ticket, so it cannot discard the result of a
+// command's re-read running at the same time.
+func (b *bridge) throttledUnticketed(ids []string, epoch int) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	if epoch != b.epoch {
+		return
+	}
+	for _, id := range ids {
+		if ds := b.devs[id]; ds != nil {
+			b.ageThrottled(ds)
+		}
+	}
+}
+
+// ageThrottled counts a throttled round as a failure if the device has no
+// successful read, or none younger than maxStaleness.
+func (b *bridge) ageThrottled(ds *devState) {
+	if ds.lastOK.IsZero() || b.now().Sub(ds.lastOK) >= maxStaleness {
 		b.countFailure(ds)
 	}
 }
