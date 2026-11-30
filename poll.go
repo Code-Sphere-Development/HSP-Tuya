@@ -155,7 +155,11 @@ func (h *handler) cycle(ctx context.Context, cl *client, listDue bool, epoch int
 		if err != nil {
 			h.failed(ctx, epoch, "device status", err)
 			if rateLimited(err) {
-				return listed, true // the cloud only throttles: the devices keep their state
+				// the cloud only throttles: the devices keep their state for a while
+				for _, tk := range h.b.tickets(ids[start:], epoch) {
+					h.b.throttled(tk)
+				}
+				return listed, true
 			}
 			for _, id := range chunk {
 				h.b.update(tickets[id], nil, nil, err)

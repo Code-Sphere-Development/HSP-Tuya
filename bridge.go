@@ -30,6 +30,7 @@ type devState struct {
 	done   int                // ticket number of the newest read or command applied (or of the device's creation)
 	fails  int                // consecutive failed reads
 	cmd    *pendingCmd        // DPs set by the last command, for a short while
+	lastOK time.Time          // of the last successful status read (or of the device's creation)
 }
 
 // pendingCmd are the DP values a command set. Tuya often still answers with
@@ -46,6 +47,10 @@ const (
 	failuresBeforeUnavailable = 3
 	reasonCloudError          = "cloud_error"
 	defaultCommandGrace       = 3 * time.Second
+	// While the cloud throttles, a device keeps its state only this long
+	// after its last successful read; then a throttled round counts as a
+	// failed one.
+	maxStaleness = 10 * time.Minute
 )
 
 // ticket is taken before a device is read. update discards the result of a
@@ -136,7 +141,7 @@ func (b *bridge) sync(epoch int, list []deviceEntry, specs map[string]*specSet) 
 		listed[e.ID] = true
 		ds := b.devs[e.ID]
 		if ds == nil {
-			ds = &devState{online: e.Online, sent: map[string]string{}, done: b.seq}
+			ds = &devState{online: e.Online, sent: map[string]string{}, done: b.seq, lastOK: b.now()}
 			b.devs[e.ID] = ds
 		}
 		ds.entry = e
@@ -200,17 +205,38 @@ func (b *bridge) update(t ticket, online *bool, status map[string]any, err error
 	}
 	ds.done = t.seq
 	if err != nil {
-		if ds.fails++; ds.fails >= failuresBeforeUnavailable {
-			b.report(ds, pluginsdk.Unavailable, reasonCloudError)
-		}
+		b.countFailure(ds)
 		return true
 	}
-	ds.fails = 0
+	ds.fails, ds.lastOK = 0, b.now()
 	if online != nil {
 		ds.online = *online
 	}
 	b.setStatus(ds, status)
 	return true
+}
+
+func (b *bridge) countFailure(ds *devState) {
+	if ds.fails++; ds.fails >= failuresBeforeUnavailable {
+		b.report(ds, pluginsdk.Unavailable, reasonCloudError)
+	}
+}
+
+// throttled notes that the read of the device of t was refused because the
+// cloud throttles. That is no failure of the device: it keeps its state,
+// but only while its last successful read is younger than maxStaleness;
+// after that a throttled round counts like a failed read.
+func (b *bridge) throttled(t ticket) {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ds := b.devs[t.id]
+	if ds == nil || t.epoch != b.epoch || t.seq <= ds.done {
+		return
+	}
+	ds.done = t.seq
+	if b.now().Sub(ds.lastOK) >= maxStaleness {
+		b.countFailure(ds)
+	}
 }
 
 // setStatus makes status the device's, with the values of a recent command

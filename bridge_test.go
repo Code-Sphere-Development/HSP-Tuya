@@ -180,3 +180,38 @@ func TestSecondCommandKeepsTheFirstOnesValues(t *testing.T) {
 		t.Error("the cloud's values do not count after the grace period")
 	}
 }
+
+// TestThrottlingKeepsTheStateOnlyForAWhile: below 10 minutes after the last
+// successful read the state stays; beyond, throttled rounds count as
+// failures; a success resets.
+func TestThrottlingKeepsTheStateOnlyForAWhile(t *testing.T) {
+	b, out, epoch, clock := testBridge(t)
+	throttle := func() { b.throttled(b.tickets([]string{"plug1"}, epoch)["plug1"]) }
+	clock.advance(maxStaleness - time.Minute)
+	for i := 0; i < 2*failuresBeforeUnavailable; i++ {
+		throttle()
+	}
+	if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+		t.Fatal("unavailable although the last read is younger than 10 minutes")
+	}
+	clock.advance(2 * time.Minute) // now older than 10 minutes
+	for i := 1; i < failuresBeforeUnavailable; i++ {
+		throttle()
+		if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+			t.Fatalf("unavailable after %d stale throttled rounds", i)
+		}
+	}
+	throttle()
+	if st := out.state("plug1/switch_1"); st.Avail != pluginsdk.Unavailable || st.Reason != reasonCloudError {
+		t.Errorf("after persistent throttling: %+v", st)
+	}
+	// a success resets
+	b.update(b.tickets([]string{"plug1"}, epoch)["plug1"], nil, map[string]any{"switch_1": true}, nil)
+	if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+		t.Error("not available after a success")
+	}
+	throttle()
+	if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+		t.Error("the staleness was not reset by the success")
+	}
+}

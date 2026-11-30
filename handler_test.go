@@ -692,3 +692,30 @@ func TestNewEpochBeforeHealthReset(t *testing.T) {
 		t.Errorf("an old loop recorded %q", e)
 	}
 }
+
+// TestPersistentThrottlingEndsInUnavailable: through the polling loop, with
+// the clock moved beyond the staleness limit.
+func TestPersistentThrottlingEndsInUnavailable(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	clock := newFakeClock()
+	h.b.mu.Lock()
+	h.b.now = clock.now
+	for _, ds := range h.b.devs {
+		ds.lastOK = clock.now()
+	}
+	h.b.mu.Unlock()
+	api.force(routeBatch, 1199)
+	clock.advance(maxStaleness + time.Minute)
+	for i := 0; i < 2*failuresBeforeUnavailable; i++ { // limited and skipped rounds alternate
+		waitCycles(t, h, 1)
+	}
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Unavailable || st.Reason != reasonCloudError {
+		t.Errorf("after persistent throttling: %+v", st)
+	}
+	api.force(routeBatch, 0)
+	waitCycles(t, h, 2)
+	if out.state("light1/light").Avail != pluginsdk.Available {
+		t.Error("not available again")
+	}
+}
