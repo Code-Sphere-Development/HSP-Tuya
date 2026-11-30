@@ -10,6 +10,7 @@ import (
 	"strconv"
 	"strings"
 	"sync"
+	"sync/atomic"
 	"testing"
 	"time"
 
@@ -40,12 +41,15 @@ type fakeAPI struct {
 
 	mu      sync.Mutex
 	calls   []call
-	grants  int    // tokens issued by /v1.0/token
-	renews  int    // tokens issued by a renewal
-	valid   string // the valid access token; "" before the first grant
-	refresh string // the valid refresh token
-	expire  int    // expire_time of new tokens, seconds
-	noUID   bool   // renewals leave the uid out
+	grants  int             // tokens issued by /v1.0/token
+	renews  int             // tokens issued by a renewal
+	valid   string          // the valid access token; "" before the first grant
+	refresh string          // the valid refresh token
+	expire  int             // expire_time of new tokens, seconds
+	noUID   bool            // renewals leave the uid out
+	omit    map[string]bool // device IDs the batch status answer leaves out
+	ignore  bool            // commands succeed but change nothing (a lagging cloud)
+	gate    atomic.Pointer[commandGate]
 
 	devs    []map[string]any  // device list entries (id, online, status ...)
 	specs   map[string]any    // device id -> result of /specifications
@@ -56,14 +60,25 @@ type fakeAPI struct {
 
 func newFakeAPI(t *testing.T) *fakeAPI {
 	t.Helper()
-	f := &fakeAPI{t: t, expire: 7200, specs: map[string]any{}, codes: map[string]int{}, once: map[string]int{},
+	f := &fakeAPI{t: t, expire: 7200, omit: map[string]bool{}, specs: map[string]any{}, codes: map[string]int{}, once: map[string]int{},
 		cmdFail: map[string]string{}}
 	f.srv = httptest.NewServer(http.HandlerFunc(f.serve))
 	t.Cleanup(f.srv.Close)
 	return f
 }
 
+// commandGate holds commands at the door: entered is signaled for each, and
+// the command goes on when release is closed.
+type commandGate struct {
+	entered chan struct{}
+	release chan struct{}
+}
+
 func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
+	if g := f.gate.Load(); g != nil && r.Method == http.MethodPost && strings.HasSuffix(r.URL.Path, "/commands") {
+		g.entered <- struct{}{}
+		<-g.release
+	}
 	raw, _ := io.ReadAll(r.Body)
 	body := map[string]any{}
 	_ = json.Unmarshal(raw, &body)
@@ -138,7 +153,7 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	case route == "GET /v1.0/devices":
 		var out []map[string]any
 		for _, id := range strings.Split(r.URL.Query().Get("device_ids"), ",") {
-			if d := f.device(id); d != nil {
+			if d := f.device(id); d != nil && !f.omit[id] {
 				out = append(out, d)
 			}
 		}
@@ -170,6 +185,9 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			}
 		}
 		for _, c := range cmds {
+			if f.ignore {
+				break
+			}
 			cm, _ := c.(map[string]any)
 			setStatus(d, cm["code"].(string), cm["value"])
 		}
@@ -445,7 +463,7 @@ func polled(t *testing.T, api *fakeAPI) (*handler, *recSink) {
 	t.Helper()
 	api.load(allFixtures()...)
 	h, out := startedHandler(t, api, nil)
-	waitFor(t, "first poll", func() bool { return out.state(capID("water1", "watersensor_state")).Avail == pluginsdk.Available })
+	waitFor(t, "first poll", func() bool { return h.cycles.Load() >= 1 })
 	return h, out
 }
 
@@ -472,4 +490,32 @@ func hangingTokenServer() (srv *httptest.Server, started chan struct{}, release 
 			"access_token": "a", "refresh_token": "r", "expire_time": 7200, "uid": "u1"}})
 	}))
 	return srv, started, release
+}
+
+// setOmitted makes the batch status answer leave the device out (or not).
+func (f *fakeAPI) setOmitted(id string, omit bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.omit[id] = omit
+}
+
+func (f *fakeAPI) setIgnoreCommands(v bool) {
+	f.mu.Lock()
+	defer f.mu.Unlock()
+	f.ignore = v
+}
+
+// waitCycles waits until the polling loop has finished n more rounds than
+// it had when called; refresh starts them.
+func waitCycles(t *testing.T, h *handler, n int64) {
+	t.Helper()
+	target := h.cycles.Load() + n
+	for i := int64(0); i < n; i++ {
+		h.requestRefresh()
+		want := h.cycles.Load() + 1
+		waitFor(t, "a polling round", func() bool { return h.cycles.Load() >= want })
+	}
+	if h.cycles.Load() < target {
+		t.Fatalf("cycles = %d, want at least %d", h.cycles.Load(), target)
+	}
 }

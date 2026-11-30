@@ -55,9 +55,8 @@ func TestOfflineDeviceIsUnavailable(t *testing.T) {
 	api := newFakeAPI(t)
 	h, out := polled(t, api)
 	api.setOnline("light1", false)
-	h.requestRefresh()
-	waitFor(t, "unavailable", func() bool { return out.state("light1/light").Avail == pluginsdk.Unavailable })
-	if st := out.state("light1/light"); st.Reason != pluginsdk.ReasonNoResponse || st.Reported != nil {
+	waitCycles(t, h, 1)
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Unavailable || st.Reason != pluginsdk.ReasonNoResponse || st.Reported != nil {
 		t.Errorf("offline light = %+v", st)
 	}
 	if st := out.state("plug1/switch_1"); st.Avail != pluginsdk.Available {
@@ -95,10 +94,7 @@ func TestOnlyChangesAreReported(t *testing.T) {
 	api := newFakeAPI(t)
 	h, out := polled(t, api)
 	n := out.stateCount()
-	batches := len(api.callsTo(routeBatch))
-	h.requestRefresh()
-	waitFor(t, "second poll", func() bool { return len(api.callsTo(routeBatch)) > batches })
-	time.Sleep(20 * time.Millisecond)
+	waitCycles(t, h, 1)
 	if got := out.stateCount(); got != n {
 		t.Errorf("%d reports after an unchanged poll", got-n)
 	}
@@ -117,7 +113,7 @@ func TestSubscriptionExpired(t *testing.T) {
 	api.load(fxLight())
 	api.force(routeList, 28841002)
 	h, out := startedHandler(t, api, nil)
-	waitFor(t, "error", func() bool { e, _ := h.health.get(); return e != "" })
+	waitFor(t, "first round", func() bool { return h.cycles.Load() >= 1 })
 	st := h.status()
 	if e, _ := st["last_error"].(string); !strings.Contains(e, "28841002") || !strings.Contains(e, "renew it in the Tuya account") {
 		t.Errorf("last_error = %q", e)
@@ -125,7 +121,6 @@ func TestSubscriptionExpired(t *testing.T) {
 	if st["last_success"] != "" || st["devices"] != 0 {
 		t.Errorf("status = %v", st)
 	}
-	time.Sleep(50 * time.Millisecond)
 	if n := len(api.callsTo(routeList)); n != 1 {
 		t.Errorf("%d device list calls, want 1 (no loop)", n)
 	}
@@ -134,23 +129,67 @@ func TestSubscriptionExpired(t *testing.T) {
 	}
 	// the subscription is renewed: the next refresh recovers
 	api.force(routeList, 0)
-	h.requestRefresh()
-	waitFor(t, "recovery", func() bool { return out.state("light1/light").Avail == pluginsdk.Available })
-	if h.status()["last_success"] == "" {
-		t.Error("no last_success after recovery")
+	h.cycle(context.Background(), h.cl, true, h.b.currentEpoch())
+	if out.state("light1/light").Avail != pluginsdk.Available {
+		t.Error("no recovery")
+	}
+	if h.status()["last_success"] == "" || h.status()["last_error"] != "" {
+		t.Errorf("after recovery: %v", h.status())
 	}
 }
 
-// TestFailedStatusMakesDevicesUnavailable: with the cloud failing, known
-// devices become unavailable with the error as reason.
-func TestFailedStatusMakesDevicesUnavailable(t *testing.T) {
+// TestFailedStatusKeepsTheStateUntilItPersists: one or two failed rounds do
+// not flap the devices; the third marks them unavailable; recovery follows.
+func TestFailedStatusKeepsTheStateUntilItPersists(t *testing.T) {
 	api := newFakeAPI(t)
 	h, out := polled(t, api)
 	api.force(routeBatch, 1106)
-	h.requestRefresh()
-	waitFor(t, "unavailable", func() bool { return out.state("light1/light").Avail == pluginsdk.Unavailable })
-	if r := out.state("light1/light").Reason; !strings.Contains(r, "not linked") {
-		t.Errorf("reason = %q", r)
+	for i := 1; i <= 2; i++ {
+		waitCycles(t, h, 1)
+		if st := out.state("light1/light"); st.Avail != pluginsdk.Available {
+			t.Fatalf("after %d failed rounds: %+v", i, st)
+		}
+	}
+	waitCycles(t, h, 1)
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Unavailable || st.Reason != reasonCloudError {
+		t.Errorf("after 3 failed rounds: %+v", st)
+	}
+	if e, _ := h.health.get(); !strings.Contains(e, "not linked") {
+		t.Errorf("last_error = %q", e)
+	}
+	api.force(routeBatch, 0)
+	waitCycles(t, h, 1)
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Available {
+		t.Errorf("after recovery: %+v", st)
+	}
+	if h.status()["last_error"] != "" {
+		t.Errorf("last_error after recovery = %v", h.status()["last_error"])
+	}
+}
+
+// TestMissingFromBatchBecomesUnavailable: a device the answer leaves out
+// does not stay available for ever.
+func TestMissingFromBatchBecomesUnavailable(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	api.setOmitted("plug1", true)
+	for i := 1; i <= 2; i++ {
+		waitCycles(t, h, 1)
+		if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+			t.Fatalf("unavailable after %d rounds", i)
+		}
+	}
+	waitCycles(t, h, 1)
+	if st := out.state("plug1/switch_1"); st.Avail != pluginsdk.Unavailable || st.Reason != reasonCloudError {
+		t.Errorf("plug1 = %+v", st)
+	}
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Available {
+		t.Errorf("another device: %+v", st)
+	}
+	api.setOmitted("plug1", false)
+	waitCycles(t, h, 1)
+	if out.state("plug1/switch_1").Avail != pluginsdk.Available {
+		t.Error("not available again")
 	}
 }
 
@@ -162,15 +201,16 @@ func TestRateLimitSkipsOneRound(t *testing.T) {
 	api.force(routeBatch, 1199)
 	h, out := startedHandler(t, api, nil)
 	waitFor(t, "limited poll", func() bool { return len(api.callsTo(routeBatch)) == 1 })
-	h.requestRefresh()
-	waitFor(t, "refresh taken", func() bool { return len(h.refresh) == 0 })
-	time.Sleep(50 * time.Millisecond)
+	waitFor(t, "first round", func() bool { return h.cycles.Load() >= 1 })
+	waitCycles(t, h, 1) // the skipped round counts as a round
 	if n := len(api.callsTo(routeBatch)); n != 1 {
 		t.Fatalf("%d status calls, the round after the limit was not skipped", n)
 	}
 	api.force(routeBatch, 0)
-	h.requestRefresh()
-	waitFor(t, "poll after the pause", func() bool { return out.state("light1/light").Avail == pluginsdk.Available })
+	waitCycles(t, h, 1)
+	if out.state("light1/light").Avail != pluginsdk.Available {
+		t.Error("no poll after the pause")
+	}
 	if n := len(api.callsTo(routeBatch)); n != 2 {
 		t.Errorf("%d status calls, want 2", n)
 	}
@@ -195,14 +235,14 @@ func TestSpecificationsFailureIsRetried(t *testing.T) {
 		t.Errorf("logs = %q", out.allLogs())
 	}
 	api.force(routeSpecs, 0)
-	h.cycle(context.Background(), h.cl, true)
+	h.cycle(context.Background(), h.cl, true, h.b.currentEpoch())
 	if _, ok := capabilityOf(out, "light1", "light"); !ok {
 		t.Error("no light after the specifications became readable")
 	}
 	if len(api.callsTo(routeSpecs)) != 2 {
 		t.Errorf("%d specification calls, want 2", len(api.callsTo(routeSpecs)))
 	}
-	h.cycle(context.Background(), h.cl, true) // known now: not read again
+	h.cycle(context.Background(), h.cl, true, h.b.currentEpoch()) // known now: not read again
 	if len(api.callsTo(routeSpecs)) != 2 {
 		t.Error("specifications read again for a known device")
 	}
@@ -228,7 +268,7 @@ func TestDeviceListChanges(t *testing.T) {
 	api.mu.Unlock()
 	fn := []m{boolDP("switch_1")}
 	api.load(newFixture("new1", "New plug", "cz", "Plug", fn, fn, "switch_1", false))
-	h.cycle(context.Background(), h.cl, true)
+	h.cycle(context.Background(), h.cl, true, h.b.currentEpoch())
 	if !reflect.DeepEqual(out.removed, []string{"light1"}) {
 		t.Errorf("removed = %v", out.removed)
 	}
@@ -289,7 +329,6 @@ func TestNotConfiguredCallsNothing(t *testing.T) {
 			t.Errorf("config %s: logs = %q", raw, logs)
 		}
 	}
-	time.Sleep(20 * time.Millisecond)
 	if n := api.callCount(); n != 0 {
 		t.Errorf("%d calls without a configuration", n)
 	}
@@ -493,5 +532,130 @@ func TestCommandWhenNotConfigured(t *testing.T) {
 	}
 	if err := h.Command(context.Background(), "x/y", "turn_on", nil); err != pluginsdk.ErrUnavailable {
 		t.Errorf("err = %v", err)
+	}
+}
+
+// --- races between commands, polling and configuration ---------------------
+
+// TestCommandInFlightDuringUnconfigureReportsNothing: a command that is
+// sent while the configuration becomes invalid must not report states of
+// devices that were just marked unavailable.
+func TestCommandInFlightDuringUnconfigureReportsNothing(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	g := &commandGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	api.gate.Store(g)
+	done := make(chan error, 1)
+	go func() { done <- h.Command(context.Background(), "plug1/switch_2", "turn_on", nil) }()
+	<-g.entered
+	if err := h.ConfigChanged(context.Background(), json.RawMessage(`{}`)); err == nil {
+		t.Fatal("an empty configuration was accepted")
+	}
+	close(g.release)
+	<-done
+	if st := out.state("plug1/switch_2"); st.Avail != pluginsdk.Unavailable || st.Reason != "not_configured" {
+		t.Errorf("after the stale command: %+v", st)
+	}
+}
+
+// TestCommandInFlightDuringAccountChangeReportsNothing: the same for a new
+// account: the command belongs to the old one.
+func TestCommandInFlightDuringAccountChangeReportsNothing(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	g := &commandGate{entered: make(chan struct{}, 1), release: make(chan struct{})}
+	api.gate.Store(g)
+	done := make(chan error, 1)
+	go func() { done <- h.Command(context.Background(), "plug1/switch_2", "turn_on", nil) }()
+	<-g.entered
+	api.force(routeBatch, 1106) // the new account sees nothing
+	if err := h.ConfigChanged(context.Background(), configJSON(t, map[string]any{"poll_seconds": 60})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "a round of the new login", func() bool { return h.cycles.Load() >= 2 })
+	close(g.release)
+	<-done
+	if st := out.state("plug1/switch_2"); st.Reported["on"] == true {
+		t.Errorf("the stale command was reported: %+v", st)
+	}
+}
+
+// TestFailedRereadKeepsTheDeviceAvailable: the command went through; a
+// failing read afterwards does not make the device unavailable.
+func TestFailedRereadKeepsTheDeviceAvailable(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	api.force("GET /v1.0/devices/plug1/status", 1106)
+	if err := h.Command(context.Background(), "plug1/switch_2", "turn_on", nil); err != nil {
+		t.Fatal(err)
+	}
+	if st := out.state("plug1/switch_2"); st.Avail != pluginsdk.Available || st.Reported["on"] != true {
+		t.Errorf("after the failed re-read: %+v", st)
+	}
+	if e, _ := h.health.get(); !strings.Contains(e, "not linked") {
+		t.Errorf("the failure is not recorded: %q", e)
+	}
+}
+
+// TestLaggingCloudAfterACommand: the cloud still answers with the old
+// status; the commanded value stays until the grace period is over.
+func TestLaggingCloudAfterACommand(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	clock := newFakeClock()
+	h.b.mu.Lock()
+	h.b.now = clock.now
+	h.b.mu.Unlock()
+	api.setIgnoreCommands(true)
+	if err := h.Command(context.Background(), "plug1/switch_2", "turn_on", nil); err != nil {
+		t.Fatal(err)
+	}
+	waitCycles(t, h, 1) // a batch read within the grace period
+	if out.state("plug1/switch_2").Reported["on"] != true {
+		t.Error("the old status of the cloud overwrote the command")
+	}
+	clock.advance(defaultCommandGrace + time.Second)
+	waitCycles(t, h, 1)
+	if out.state("plug1/switch_2").Reported["on"] != false {
+		t.Error("the cloud's value does not count after the grace period")
+	}
+}
+
+// TestHealthIsResetByAConfigurationChange: an error of the old login is
+// gone once the configuration changes.
+func TestHealthIsResetByAConfigurationChange(t *testing.T) {
+	api := newFakeAPI(t)
+	api.load(fxLight())
+	api.force(routeList, 28841002)
+	h, _ := startedHandler(t, api, nil)
+	waitFor(t, "first round", func() bool { return h.cycles.Load() >= 1 })
+	if h.status()["last_error"] == "" {
+		t.Fatal("no error to reset")
+	}
+	api.force(routeList, 0)
+	if err := h.ConfigChanged(context.Background(), configJSON(t, map[string]any{"poll_seconds": 60})); err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "round of the new login", func() bool { return h.cycles.Load() >= 2 })
+	if st := h.status(); st["last_error"] != "" || st["last_success"] == "" {
+		t.Errorf("status = %v", st)
+	}
+}
+
+// TestSpecificationErrorDoesNotStickForever: a device's specification error
+// disappears once the specifications can be read.
+func TestSpecificationErrorDoesNotStickForever(t *testing.T) {
+	api := newFakeAPI(t)
+	api.load(fxLight())
+	api.force(routeSpecs, 1106)
+	h, _ := startedHandler(t, api, nil)
+	waitFor(t, "first round", func() bool { return h.cycles.Load() >= 1 })
+	if e := h.status()["last_error"].(string); !strings.Contains(e, "not linked") {
+		t.Fatalf("last_error = %q", e)
+	}
+	api.force(routeSpecs, 0)
+	h.cycle(context.Background(), h.cl, true, h.b.currentEpoch())
+	if e := h.status()["last_error"]; e != "" {
+		t.Errorf("last_error = %v after the specifications were read", e)
 	}
 }

@@ -4,6 +4,7 @@ import (
 	"encoding/json"
 	"sort"
 	"sync"
+	"time"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
@@ -26,19 +27,81 @@ type devState struct {
 	caps   map[string]capSpec // by external capability ID
 	sig    string             // of dev: what was last upserted
 	sent   map[string]string  // external capability ID -> last report
+	done   int                // ticket number of the newest read or command applied (or of the device's creation)
+	fails  int                // consecutive failed reads
+	cmd    *pendingCmd        // DPs set by the last command, for a short while
+}
+
+// pendingCmd are the DP values a command set. Tuya often still answers with
+// the old status right after a command; for a short grace period the
+// commanded values win over what a read returns.
+type pendingCmd struct {
+	values map[string]any
+	until  time.Time
+}
+
+const (
+	// A read that fails is ignored (the last state stays) until this many in
+	// a row have failed; then the device becomes unavailable.
+	failuresBeforeUnavailable = 3
+	reasonCloudError          = "cloud_error"
+	defaultCommandGrace       = 3 * time.Second
+)
+
+// ticket is taken before a device is read. update discards the result of a
+// read that is older than one already applied (or than a command), or that
+// belongs to a stopped polling loop (another epoch).
+type ticket struct {
+	id    string
+	epoch int
+	seq   int
 }
 
 // bridge translates between the Tuya data and the SDK: it reports devices
 // when they appear, change or vanish, and states only when they changed.
 // All its methods are safe for concurrent use.
 type bridge struct {
-	out  sink
-	mu   sync.Mutex
-	devs map[string]*devState
+	out   sink
+	mu    sync.Mutex
+	devs  map[string]*devState
+	epoch int // changes whenever polling is restarted or stopped
+	seq   int // last ticket number handed out, for all devices
+
+	now   func() time.Time
+	grace time.Duration // how long a command's values win over reads
 }
 
 func newBridge(out sink) *bridge {
-	return &bridge{out: out, devs: map[string]*devState{}}
+	return &bridge{out: out, devs: map[string]*devState{}, now: time.Now, grace: defaultCommandGrace}
+}
+
+// nextEpoch invalidates the tickets of the current polling loop (its reads
+// in flight can no longer be applied) and returns the new epoch.
+func (b *bridge) nextEpoch() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	b.epoch++
+	return b.epoch
+}
+
+// currentEpoch is the epoch of the polling loop that is meant to run.
+func (b *bridge) currentEpoch() int {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	return b.epoch
+}
+
+// tickets must be taken before the read of the devices ids starts; epoch is
+// the one the caller started under. Unknown devices get none.
+func (b *bridge) tickets(ids []string, epoch int) map[string]ticket {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	out := make(map[string]ticket, len(ids))
+	for _, id := range ids {
+		b.seq++
+		out[id] = ticket{id: id, epoch: epoch, seq: b.seq}
+	}
+	return out
 }
 
 // needSpecs returns the IDs of the listed devices whose specifications are
@@ -56,11 +119,15 @@ func (b *bridge) needSpecs(list []deviceEntry) []string {
 }
 
 // sync makes the reported devices match the device list: new and changed
-// devices are upserted, devices no longer listed are removed. specs holds
-// the specifications read for devices that needed them.
-func (b *bridge) sync(list []deviceEntry, specs map[string]*specSet) {
+// devices are upserted, devices no longer listed are removed (and
+// returned). specs holds the specifications read for devices that needed
+// them. A list read under an ended epoch is ignored.
+func (b *bridge) sync(epoch int, list []deviceEntry, specs map[string]*specSet) (removed []string) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
+	if epoch != b.epoch {
+		return nil
+	}
 	listed := map[string]bool{}
 	for _, e := range list {
 		if e.ID == "" {
@@ -69,7 +136,7 @@ func (b *bridge) sync(list []deviceEntry, specs map[string]*specSet) {
 		listed[e.ID] = true
 		ds := b.devs[e.ID]
 		if ds == nil {
-			ds = &devState{online: e.Online, sent: map[string]string{}}
+			ds = &devState{online: e.Online, sent: map[string]string{}, done: b.seq}
 			b.devs[e.ID] = ds
 		}
 		ds.entry = e
@@ -84,8 +151,10 @@ func (b *bridge) sync(list []deviceEntry, specs map[string]*specSet) {
 				b.out.Logf("warn", "removing device %s failed: %v", id, err)
 			}
 			delete(b.devs, id)
+			removed = append(removed, id)
 		}
 	}
+	return removed
 }
 
 // reconcile rebuilds the device from its entry, specifications and status
@@ -118,23 +187,47 @@ func (b *bridge) ids() []string {
 	return ids
 }
 
-// update applies the result of reading device id: on success its status
-// (and online state, unless online is nil); on failure the functions
-// become unavailable with the error as reason. A device that is offline is
-// unavailable without a reason of its own.
-func (b *bridge) update(id string, online *bool, status map[string]any, err error) {
+// update applies the result of reading the device of t: its status (and
+// online state, unless online is nil) on success. A failed read leaves the
+// reported state alone until failuresBeforeUnavailable reads in a row have
+// failed. It reports whether the result counted (not stale).
+func (b *bridge) update(t ticket, online *bool, status map[string]any, err error) bool {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	ds := b.devs[id]
-	if ds == nil {
-		return
+	ds := b.devs[t.id]
+	if ds == nil || t.epoch != b.epoch || t.seq <= ds.done {
+		return false
 	}
+	ds.done = t.seq
 	if err != nil {
-		b.report(ds, pluginsdk.Unavailable, err.Error())
-		return
+		if ds.fails++; ds.fails >= failuresBeforeUnavailable {
+			b.report(ds, pluginsdk.Unavailable, reasonCloudError)
+		}
+		return true
 	}
+	ds.fails = 0
 	if online != nil {
 		ds.online = *online
+	}
+	b.setStatus(ds, status)
+	return true
+}
+
+// setStatus makes status the device's, with the values of a recent command
+// laid over it, and reports it.
+func (b *bridge) setStatus(ds *devState, status map[string]any) {
+	if ds.cmd != nil && !b.now().Before(ds.cmd.until) {
+		ds.cmd = nil
+	}
+	if ds.cmd != nil {
+		merged := make(map[string]any, len(status)+len(ds.cmd.values))
+		for k, v := range status {
+			merged[k] = v
+		}
+		for k, v := range ds.cmd.values {
+			merged[k] = v
+		}
+		status = merged
 	}
 	ds.status = status
 	b.reconcile(ds)
@@ -143,6 +236,32 @@ func (b *bridge) update(id string, online *bool, status map[string]any, err erro
 		return
 	}
 	b.report(ds, pluginsdk.Available, "")
+}
+
+// commanded notes that cmds were sent to device id: their values are
+// reported at once and win over reads for a short grace period, and reads
+// that started before the command are discarded. epoch is the one the
+// command started under.
+func (b *bridge) commanded(id string, epoch int, cmds []dpCommand) bool {
+	b.mu.Lock()
+	defer b.mu.Unlock()
+	ds := b.devs[id]
+	if ds == nil || epoch != b.epoch {
+		return false
+	}
+	b.seq++
+	ds.done = b.seq
+	values := map[string]any{}
+	for _, c := range cmds {
+		values[c.Code] = c.Value
+	}
+	ds.cmd = &pendingCmd{values: values, until: b.now().Add(b.grace)}
+	status := ds.status
+	if status == nil {
+		status = statusMap(ds.entry.Status)
+	}
+	b.setStatus(ds, status)
+	return true
 }
 
 // markAll makes the functions of all devices unavailable for reason.

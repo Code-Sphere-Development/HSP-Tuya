@@ -25,3 +25,12 @@ Go-Plugin `tuya` (v0.1.0) nach Spezifikation: `sign.go` (Signatur), `client.go` 
 
 ## Tests
 `go test -race ./...` grün (Signatur inkl. Doku-Vektor, Token/Erneuerung/1010, Abo-Codes, Mapping-Tabelle über 9 Gerätefixtures, Befehle mit Skalierung/Begrenzung, Offline, 20er-Blöcke, Rate-Limit, Konfiguration, kein Leck von Secret/Token/local_key, Manifest/Schema/Texte).
+
+## Review fixes
+Vorbild war HSP-Petlibro (Anmeldung ohne Sperre, Tickets, Epochen, Fehler je Quelle).
+- **Token ohne Sperre:** `client.mu` ist ein RWMutex und wird nie über Netzwerkzugriffe gehalten; Token-Anfragen laufen über `tokSem` (wartende beachten den Context); `connected()` wartet nie. Test: Status antwortet, während eine Token-Anfrage hängt.
+- **Health je Quelle:** Fehler pro Quelle (Geräteliste, Status, je Gerät/Spezifikation), nach Erfolg der Quelle gelöscht, bei entfernten Geräten vergessen, in `begin`/`unconfigure` zurückgesetzt; `last_success` auch nach der Geräteliste.
+- **Tickets:** Jeder Zyklus nimmt vor der Anfrage geräteübergreifend zählende Tickets; `update` verwirft ältere Ergebnisse als den letzten Befehl/Lesevorgang. Zusätzlich gilt nach einem Befehl 3 s Schonfrist: die Befehlswerte werden sofort gemeldet und überdecken veralteten Cloud-Status (Tuya liefert direkt nach Befehlen oft den alten Stand).
+- **Epochen:** Befehl und Zyklus binden die Epoche beim Start (Befehl zusammen mit `cl` unter `h.mu`); `run` bekommt die Konfiguration übergeben; `begin` und `unconfigure` erhöhen die Epoche. Veraltete Lesevorgänge, Befehle, Geräte-Listen und Health-Einträge werden verworfen.
+- **Binary** `HSP-Tuya` aus dem Repo entfernt (`git rm --cached`, `.gitignore`); die Historie (Commit 68b7d2a) ist nicht umgeschrieben.
+- **Kleinere Punkte:** uid bleibt bei Erneuerung ohne uid; Mindestlaufzeit 5 min bei fehlendem `expire_time`; keine Weiterleitungen (`ErrUseLastResponse`); fehlgeschlagenes Nachlesen nach Befehl macht das Gerät nicht unavailable; Batch-/Netzfehler und Rate-Limit lassen den Zustand stehen, erst 3 Fehlschläge in Folge markieren unavailable (Reason `cloud_error`); in der Batch-Antwort fehlende Geräte zählen als Fehlschlag; DP mit Namen `light`/`cover`/`climate` wird als `dp_<code>` behalten; Rohwert ohne Grenzen gegen Überlauf geschützt (`invalid_args`); Tests ohne Sleeps (Rundenzähler `h.cycles`).

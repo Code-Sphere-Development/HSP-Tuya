@@ -8,6 +8,7 @@ import (
 	"encoding/json"
 	"errors"
 	"sync"
+	"sync/atomic"
 	"time"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
@@ -24,6 +25,7 @@ type handler struct {
 	stop       context.CancelFunc // of the polling loop
 	refresh    chan struct{}      // asks the loop to poll now
 	health     health
+	cycles     atomic.Int64 // polling rounds finished (for tests)
 
 	// Seams (zero values select the real ones).
 	baseURL   string        // instead of the region's address
@@ -66,11 +68,13 @@ func (h *handler) begin(cfg config) {
 		base = baseURLs[cfg.Region]
 	}
 	h.cfg, h.configured = cfg, true
+	h.health.reset()
+	epoch := h.b.nextEpoch() // what the previous loop still reads is dropped
 	h.cl = newClient(base, cfg.AccessID, cfg.AccessSecret)
 	rctx, cancel := context.WithCancel(h.ctx)
 	h.stop = cancel
 	h.refresh = make(chan struct{}, 1)
-	go h.run(rctx, h.cl, h.refresh)
+	go h.run(rctx, h.cl, h.refresh, epoch, cfg)
 }
 
 // unconfigure stops polling; the known devices become unavailable.
@@ -81,6 +85,8 @@ func (h *handler) unconfigure() {
 		h.stop = nil
 	}
 	h.cl, h.configured = nil, false
+	h.health.reset()
+	h.b.nextEpoch() // reads and commands in flight must not report any more
 	h.mu.Unlock()
 	h.b.markAll("not_configured")
 }
@@ -110,7 +116,7 @@ func (h *handler) Snapshot(context.Context, string) ([]byte, string, error) {
 // and reads the device again at once, so the new state is reported.
 func (h *handler) Command(ctx context.Context, extCapID, name string, args map[string]any) error {
 	h.mu.Lock()
-	cl := h.cl
+	cl, epoch := h.cl, h.b.currentEpoch() // bound together: begin and unconfigure change both
 	h.mu.Unlock()
 	if cl == nil {
 		return pluginsdk.ErrUnavailable
@@ -132,7 +138,8 @@ func (h *handler) Command(ctx context.Context, extCapID, name string, args map[s
 	if err := cl.sendCommands(ctx, t.id, cmds); err != nil {
 		return commandError(err)
 	}
-	h.pollDevice(ctx, cl, t.id)
+	h.b.commanded(t.id, epoch, cmds)
+	h.reread(ctx, cl, t.id, epoch)
 	return nil
 }
 
