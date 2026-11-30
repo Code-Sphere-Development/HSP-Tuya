@@ -185,3 +185,21 @@ func TestHexToHS(t *testing.T) {
 		}
 	}
 }
+
+// TestHugeValueWithoutLimitsIsRefused: no range, no clamp: the conversion
+// to an integer must not overflow.
+func TestHugeValueWithoutLimitsIsRefused(t *testing.T) {
+	fn := []m{dpDef("free_val", "Integer", nil)}
+	v, status := mapFixture(t, newFixture("n1", "N", "kg", "N", fn, fn, "free_val", 1))
+	c := v.get(t, "free_val")
+	for _, in := range []float64{1e300, -1e300, 1e17} {
+		_, err := c.command("set_value", map[string]any{"value": in}, status)
+		var pe *pluginsdk.Error
+		if !errors.As(err, &pe) || pe.Code != "invalid_args" {
+			t.Errorf("set_value %v: err = %v", in, err)
+		}
+	}
+	if got, err := c.command("set_value", map[string]any{"value": 42.0}, status); err != nil || !reflect.DeepEqual(got, []dpCommand{{"free_val", int64(42)}}) {
+		t.Errorf("42 = %v, %v", got, err)
+	}
+}

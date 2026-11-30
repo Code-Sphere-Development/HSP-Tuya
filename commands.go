@@ -61,7 +61,11 @@ func numberCommand(d *dpSpec) commandFunc {
 		if err != nil {
 			return nil, err
 		}
-		return []dpCommand{{d.Code, int64(d.toRaw(v))}}, nil
+		raw, err := d.rawValue(v)
+		if err != nil {
+			return nil, err
+		}
+		return []dpCommand{{d.Code, raw}}, nil
 	}
 }
 
@@ -144,7 +148,11 @@ func climateCommand(cl *climateDP) commandFunc {
 			if err != nil {
 				return nil, err
 			}
-			return []dpCommand{{cl.set.Code, int64(cl.set.toRaw(v))}}, nil
+			raw, err := cl.set.rawValue(v)
+			if err != nil {
+				return nil, err
+			}
+			return []dpCommand{{cl.set.Code, raw}}, nil
 		}
 		return nil, unsupported(name)
 	}

@@ -48,6 +48,20 @@ func (d *dpSpec) toRaw(display float64) float64 {
 	return raw
 }
 
+// maxExactRaw is the largest raw value that is exact as a float64 (2^53);
+// without limits in the specification nothing else bounds a value.
+const maxExactRaw = 1 << 53
+
+// rawValue is toRaw as an integer for the command; a value that cannot be
+// represented (without known limits) is refused.
+func (d *dpSpec) rawValue(display float64) (int64, error) {
+	raw := d.toRaw(display)
+	if math.IsNaN(raw) || math.Abs(raw) > maxExactRaw {
+		return 0, invalidArgs("the value is out of range")
+	}
+	return int64(raw), nil
+}
+
 func (d *dpSpec) inRange(option string) bool {
 	if len(d.Range) == 0 {
 		return true // unknown range: let the cloud decide

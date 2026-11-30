@@ -324,3 +324,19 @@ func TestStepSnapping(t *testing.T) {
 		}
 	}
 }
+
+// TestFixedKeysDoNotShadowDPs: DPs named light, cover or climate keep their
+// own capability next to the grouped one.
+func TestFixedKeysDoNotShadowDPs(t *testing.T) {
+	fx := fxLight()
+	fx.specs["functions"] = append(fx.specs["functions"].([]any), boolDP("light"), boolDP("cover"))
+	fx.entry["status"] = append(fx.entry["status"].([]any), m{"code": "light", "value": true}, m{"code": "cover", "value": false})
+	v, status := mapFixture(t, fx)
+	if v.get(t, "light").cap.Type != pluginsdk.TypeLight {
+		t.Error("the light was replaced")
+	}
+	if s := v.get(t, "dp_light"); s.cap.Type != pluginsdk.TypeSwitch || s.state(status)["on"] != true {
+		t.Errorf("dp_light = %+v", s.cap)
+	}
+	v.get(t, "dp_cover")
+}

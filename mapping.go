@@ -529,6 +529,7 @@ func genericSpecs(_ string, dps map[string]*dpSpec, used map[string]bool) []capS
 			continue
 		}
 		d := dps[code]
+		before := len(specs)
 		switch {
 		case d.Type == "boolean" && d.Writable:
 			specs = append(specs, boolSwitch(d))
@@ -545,9 +546,17 @@ func genericSpecs(_ string, dps map[string]*dpSpec, used map[string]bool) []capS
 		default: // json, raw, bitmap, unknown types
 			specs = append(specs, textSensor(d, true))
 		}
+		// A DP named like a fixed capability (light, cover, climate) must not
+		// shadow it, nor be dropped.
+		if fixedKeys[code] {
+			specs[before].cap.Key = "dp_" + code
+		}
 	}
 	return specs
 }
+
+// fixedKeys are the keys of the capabilities that stand for several DPs.
+var fixedKeys = map[string]bool{"light": true, "cover": true, "climate": true}
 
 func numericSensor(d *dpSpec, name, unit, hint string, diag bool) capSpec {
 	var attrs map[string]any
