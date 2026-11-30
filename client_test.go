@@ -1,0 +1,228 @@
+package main
+
+import (
+	"context"
+	"errors"
+	"net/http"
+	"strings"
+	"testing"
+	"time"
+)
+
+const routeStatus = "GET /v1.0/devices/d1/status"
+
+func statusDevice(f *fakeAPI) {
+	f.devs = []map[string]any{{"id": "d1", "online": true, "status": []any{map[string]any{"code": "switch_1", "value": true}}}}
+}
+
+// TestTokenIsFetchedOnceAndSigned: the first call gets a token, later calls
+// reuse it; token and business calls carry the headers the spec lists.
+func TestTokenIsFetchedOnceAndSigned(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	cl := f.newClient()
+	for i := 0; i < 3; i++ {
+		if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, r := f.tokenCounts(); g != 1 || r != 0 {
+		t.Errorf("grants %d, renewals %d, want 1 and 0", g, r)
+	}
+	if !cl.connected() {
+		t.Error("not connected after a token")
+	}
+	tokenCall := f.callsTo("GET /v1.0/token")[0]
+	if tokenCall.Query != "grant_type=1" || tokenCall.Header.Get("access_token") != "" || tokenCall.Header.Get("lang") != "en" {
+		t.Errorf("token call = %+v", tokenCall)
+	}
+	biz := f.callsTo(routeStatus)[0]
+	if biz.Header.Get("access_token") == "" || biz.Header.Get("client_id") != testClientID {
+		t.Errorf("business call headers = %v", biz.Header)
+	}
+}
+
+// TestTokenIsRenewedBeforeItExpires: 60 s before the end the refresh token
+// is used; a refresh token the cloud rejects leads to a new grant.
+func TestTokenIsRenewedBeforeItExpires(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	f.expire = 600
+	clock := newFakeClock()
+	cl := f.newClient()
+	cl.now = clock.now
+	get := func() {
+		t.Helper()
+		if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	get()
+	clock.advance(500 * time.Second) // 100 s left: not yet
+	get()
+	if g, r := f.tokenCounts(); g != 1 || r != 0 {
+		t.Fatalf("early: grants %d, renewals %d", g, r)
+	}
+	clock.advance(45 * time.Second) // 55 s left: renew
+	get()
+	if g, r := f.tokenCounts(); g != 1 || r != 1 {
+		t.Fatalf("renewal: grants %d, renewals %d", g, r)
+	}
+	if cl.tok.access != f.valid {
+		t.Error("client does not hold the renewed token")
+	}
+
+	// the refresh token stops working: a new grant takes its place
+	f.mu.Lock()
+	f.refresh = "something-else"
+	f.mu.Unlock()
+	clock.advance(time.Hour)
+	get()
+	if g, r := f.tokenCounts(); g != 2 || r != 1 {
+		t.Errorf("rejected refresh: grants %d, renewals %d, want 2 and 1", g, r)
+	}
+}
+
+// TestExpiredTokenIsRepeatedOnce: 1010 drops the token, fetches a new one
+// and repeats the call exactly once; a second 1010 is returned, not looped.
+func TestExpiredTokenIsRepeatedOnce(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	cl := f.newClient()
+	ctx := context.Background()
+	if _, err := cl.deviceStatus(ctx, "d1"); err != nil {
+		t.Fatal(err)
+	}
+	f.invalidate()
+	if _, err := cl.deviceStatus(ctx, "d1"); err != nil {
+		t.Fatalf("after expiry: %v", err)
+	}
+	if g, _ := f.tokenCounts(); g != 2 {
+		t.Errorf("grants = %d, want 2", g)
+	}
+	if n := len(f.callsTo(routeStatus)); n != 3 { // ok, rejected, repeated
+		t.Errorf("status calls = %d, want 3", n)
+	}
+
+	// the cloud keeps answering 1010: one repetition, then the error
+	f.force(routeStatus, codeTokenExpired)
+	before := len(f.callsTo(routeStatus))
+	_, err := cl.deviceStatus(ctx, "d1")
+	var ae *apiError
+	if !errors.As(err, &ae) || ae.Code != codeTokenExpired {
+		t.Fatalf("err = %v, want API error 1010", err)
+	}
+	if n := len(f.callsTo(routeStatus)) - before; n != 2 {
+		t.Errorf("calls for a persistent 1010 = %d, want 2 (original and one repetition)", n)
+	}
+}
+
+// TestOtherTokenCodesAreRepeatedOnce: 1011, 1012 and 1400 act like 1010.
+func TestOtherTokenCodesAreRepeatedOnce(t *testing.T) {
+	for _, code := range []int{1011, 1012, 1400} {
+		f := newFakeAPI(t)
+		statusDevice(f)
+		f.forceOnce(routeStatus, code)
+		cl := f.newClient()
+		if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+			t.Errorf("code %d: %v", code, err)
+		}
+		if g, _ := f.tokenCounts(); g != 2 {
+			t.Errorf("code %d: grants = %d, want 2", code, g)
+		}
+	}
+}
+
+// TestErrorTexts: the codes of the spec become plain text, and a wrong
+// secret or client ID is reported as such, without a retry loop.
+func TestErrorTexts(t *testing.T) {
+	for _, tc := range []struct {
+		code int
+		want string
+	}{
+		{1004, "signature invalid"},
+		{1005, "client ID invalid"},
+		{1106, "not linked"},
+		{1114, "allow list"},
+		{1199, "too many requests"},
+		{1110, "too many requests"},
+		{28841001, "renew it in the Tuya account"},
+		{28841004, "renew it in the Tuya account"},
+		{28841101, "not subscribed"},
+		{28841106, "not subscribed"},
+	} {
+		f := newFakeAPI(t)
+		statusDevice(f)
+		f.force(routeStatus, tc.code)
+		_, err := f.newClient().deviceStatus(context.Background(), "d1")
+		if err == nil || !strings.Contains(err.Error(), tc.want) {
+			t.Errorf("code %d: error %v, want text %q", tc.code, err, tc.want)
+		}
+		if n := len(f.callsTo(routeStatus)); n != 1 {
+			t.Errorf("code %d: %d calls, want 1", tc.code, n)
+		}
+	}
+	// unknown code: the cloud's own message is kept
+	f := newFakeAPI(t)
+	statusDevice(f)
+	f.force(routeStatus, 4711)
+	_, err := f.newClient().deviceStatus(context.Background(), "d1")
+	if err == nil || !strings.Contains(err.Error(), "4711") || !strings.Contains(err.Error(), "forced") {
+		t.Errorf("unknown code: %v", err)
+	}
+
+	// wrong secret: every call is signed wrongly
+	f = newFakeAPI(t)
+	statusDevice(f)
+	cl := newClient(f.srv.URL, testClientID, "wrong-secret")
+	if _, err := cl.deviceStatus(context.Background(), "d1"); err == nil || !strings.Contains(err.Error(), "signature invalid") {
+		t.Errorf("wrong secret: %v", err)
+	} else if strings.Contains(err.Error(), "wrong-secret") {
+		t.Error("the error names the secret")
+	}
+	if cl.connected() {
+		t.Error("connected without a token")
+	}
+	if f.callCount() != 1 {
+		t.Errorf("%d calls after a failed token request, want 1", f.callCount())
+	}
+}
+
+func TestRateLimited(t *testing.T) {
+	for code, want := range map[int]bool{1199: true, 1110: true, 1010: false, 2008: false} {
+		if got := (&apiError{Code: code}).rateLimited(); got != want {
+			t.Errorf("rateLimited(%d) = %v", code, got)
+		}
+	}
+}
+
+// TestErrorsDoNotLeakCredentials: transport errors name neither the URL
+// (which holds the refresh token) nor any secret.
+func TestErrorsDoNotLeakCredentials(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	cl := f.newClient()
+	if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+		t.Fatal(err)
+	}
+	f.srv.Close()
+	cl.now = func() time.Time { return time.Now().Add(24 * time.Hour) } // the next call renews
+	_, err := cl.deviceStatus(context.Background(), "d1")
+	if err == nil {
+		t.Fatal("no error with the server gone")
+	}
+	for _, secret := range []string{testSecret, "refresh", "access", "/v1.0/token"} {
+		if strings.Contains(err.Error(), secret) {
+			t.Errorf("error %q contains %q", err, secret)
+		}
+	}
+}
+
+func TestHTTPErrorStatus(t *testing.T) {
+	srv := newStatusServer(http.StatusBadGateway)
+	defer srv.Close()
+	_, err := newClient(srv.URL, testClientID, testSecret).devices(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "HTTP 502") {
+		t.Errorf("err = %v", err)
+	}
+}

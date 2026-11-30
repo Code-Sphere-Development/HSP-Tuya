@@ -1,0 +1,126 @@
+package main
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net/http"
+	"net/url"
+	"strings"
+)
+
+// maxBatch is the most devices the cloud returns the status of per call.
+const maxBatch = 20
+
+// dpValue is one status entry: a DP code with its current raw value.
+type dpValue struct {
+	Code  string `json:"code"`
+	Value any    `json:"value"`
+}
+
+// deviceEntry is a device of the device list or the batch status. It has
+// no field for the device's local_key: that never leaves the decoder.
+type deviceEntry struct {
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	Category    string    `json:"category"`
+	ProductID   string    `json:"product_id"`
+	ProductName string    `json:"product_name"`
+	UUID        string    `json:"uuid"`
+	Online      bool      `json:"online"`
+	Sub         bool      `json:"sub"`
+	Status      []dpValue `json:"status"`
+}
+
+// statusMap turns the status entries into a map by DP code.
+func statusMap(values []dpValue) map[string]any {
+	m := make(map[string]any, len(values))
+	for _, v := range values {
+		if v.Code != "" {
+			m[v.Code] = v.Value
+		}
+	}
+	return m
+}
+
+// decodeDevices reads a device list, which is either a plain list or an
+// object holding it under "devices" (the two endpoints differ).
+func decodeDevices(data json.RawMessage) ([]deviceEntry, error) {
+	var list []deviceEntry
+	if err := json.Unmarshal(data, &list); err == nil {
+		return list, nil
+	}
+	var wrapped struct {
+		Devices []deviceEntry `json:"devices"`
+	}
+	if err := json.Unmarshal(data, &wrapped); err != nil {
+		return nil, errors.New("tuya device list has an unexpected shape")
+	}
+	return wrapped.Devices, nil
+}
+
+// devices lists the devices linked to the cloud project's user.
+func (c *client) devices(ctx context.Context) ([]deviceEntry, error) {
+	tok, err := c.ensureToken(ctx)
+	if err != nil {
+		return nil, err
+	}
+	if tok.uid == "" {
+		return nil, errors.New("tuya token answer has no user ID")
+	}
+	data, err := c.call(ctx, http.MethodGet, "/v1.0/users/"+tok.uid+"/devices", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeDevices(data)
+}
+
+// specifications reads the DPs of one device.
+func (c *client) specifications(ctx context.Context, id string) (*specSet, error) {
+	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices/"+id+"/specifications", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	set, err := parseSpecifications(data)
+	if err != nil {
+		return nil, errors.New("tuya specifications have an unexpected shape")
+	}
+	return set, nil
+}
+
+// batchStatus reads online state and status of up to maxBatch devices.
+func (c *client) batchStatus(ctx context.Context, ids []string) ([]deviceEntry, error) {
+	if len(ids) > maxBatch {
+		return nil, errors.New("too many devices for one status call")
+	}
+	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices", url.Values{"device_ids": {strings.Join(ids, ",")}}, nil)
+	if err != nil {
+		return nil, err
+	}
+	return decodeDevices(data)
+}
+
+// deviceStatus reads the status of one device.
+func (c *client) deviceStatus(ctx context.Context, id string) (map[string]any, error) {
+	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices/"+id+"/status", nil, nil)
+	if err != nil {
+		return nil, err
+	}
+	var values []dpValue
+	if err := json.Unmarshal(data, &values); err != nil {
+		return nil, errors.New("tuya device status has an unexpected shape")
+	}
+	return statusMap(values), nil
+}
+
+// dpCommand is one DP to set; Value is the raw value.
+type dpCommand struct {
+	Code  string `json:"code"`
+	Value any    `json:"value"`
+}
+
+// sendCommands sets DPs of one device.
+func (c *client) sendCommands(ctx context.Context, id string, cmds []dpCommand) error {
+	_, err := c.call(ctx, http.MethodPost, "/v1.0/devices/"+id+"/commands", nil, map[string]any{"commands": cmds})
+	return err
+}
