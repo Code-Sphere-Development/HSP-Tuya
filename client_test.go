@@ -4,6 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
+	"net/http/httptest"
 	"strings"
 	"testing"
 	"time"
@@ -287,5 +288,101 @@ func TestSignedQueryIsTheSentQuery(t *testing.T) {
 	var ae *apiError
 	if errors.As(err, &ae) && ae.Code == 1004 {
 		t.Error("signature rejected: signed and sent text differ")
+	}
+}
+
+// TestStatusDoesNotWaitForATokenRequest: while a token request hangs,
+// connected() answers at once and other callers give up with their context.
+func TestStatusDoesNotWaitForATokenRequest(t *testing.T) {
+	srv, started, release := hangingTokenServer()
+	defer srv.Close()
+	cl := newClient(srv.URL, testClientID, testSecret)
+	first := make(chan error, 1)
+	go func() { _, err := cl.devices(context.Background()); first <- err }()
+	<-started
+
+	done := make(chan bool, 1)
+	go func() { done <- cl.connected() }()
+	select {
+	case c := <-done:
+		if c {
+			t.Error("connected without a token")
+		}
+	case <-time.After(time.Second):
+		t.Fatal("connected() waits for the token request")
+	}
+
+	ctx, cancel := context.WithTimeout(context.Background(), 50*time.Millisecond)
+	defer cancel()
+	waited := make(chan error, 1)
+	go func() { _, err := cl.ensureToken(ctx); waited <- err }()
+	select {
+	case err := <-waited:
+		if !errors.Is(err, context.DeadlineExceeded) {
+			t.Errorf("err = %v, want the context's", err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("a waiting caller ignores its context")
+	}
+	close(release)
+	<-first
+}
+
+// TestRenewalKeepsTheUserID: a renewal answer without uid keeps the old one.
+func TestRenewalKeepsTheUserID(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	f.expire = 600
+	clock := newFakeClock()
+	cl := f.newClient()
+	cl.now = clock.now
+	if _, err := cl.devices(context.Background()); err != nil {
+		t.Fatal(err)
+	}
+	f.mu.Lock()
+	f.noUID = true
+	f.mu.Unlock()
+	clock.advance(time.Hour)
+	if _, err := cl.devices(context.Background()); err != nil {
+		t.Fatalf("after the renewal: %v", err)
+	}
+	if _, r := f.tokenCounts(); r != 1 || cl.tok.uid != testUID {
+		t.Errorf("renewals %d, uid %q", r, cl.tok.uid)
+	}
+}
+
+// TestTokenWithoutExpireTimeLivesAWhile: expire_time 0 must not mean "renew
+// on every call".
+func TestTokenWithoutExpireTimeLivesAWhile(t *testing.T) {
+	f := newFakeAPI(t)
+	statusDevice(f)
+	f.expire = 0
+	cl := f.newClient()
+	for i := 0; i < 3; i++ {
+		if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, r := f.tokenCounts(); g != 1 || r != 0 {
+		t.Errorf("grants %d, renewals %d, want 1 and 0", g, r)
+	}
+}
+
+// TestRedirectsAreNotFollowed: a redirect would carry the signed headers to
+// another host.
+func TestRedirectsAreNotFollowed(t *testing.T) {
+	hits := make(chan string, 4)
+	other := httptest.NewServer(http.HandlerFunc(func(_ http.ResponseWriter, r *http.Request) { hits <- r.Header.Get("sign") }))
+	defer other.Close()
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.Redirect(w, r, other.URL+"/x", http.StatusTemporaryRedirect)
+	}))
+	defer srv.Close()
+	_, err := newClient(srv.URL, testClientID, testSecret).devices(context.Background())
+	if err == nil || !strings.Contains(err.Error(), "HTTP 307") {
+		t.Errorf("err = %v", err)
+	}
+	if len(hits) != 0 {
+		t.Error("the redirect was followed")
 	}
 }

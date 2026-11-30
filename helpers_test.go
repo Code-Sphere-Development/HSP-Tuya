@@ -45,6 +45,7 @@ type fakeAPI struct {
 	valid   string // the valid access token; "" before the first grant
 	refresh string // the valid refresh token
 	expire  int    // expire_time of new tokens, seconds
+	noUID   bool   // renewals leave the uid out
 
 	devs    []map[string]any  // device list entries (id, online, status ...)
 	specs   map[string]any    // device id -> result of /specifications
@@ -108,7 +109,11 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 		}
 		f.renews++
 		f.issue("renew")
-		reply(f.tokenResult())
+		res := f.tokenResult()
+		if f.noUID {
+			delete(res, "uid")
+		}
+		reply(res)
 		return
 	}
 
@@ -450,4 +455,21 @@ func newTokenServer(uid string) *httptest.Server {
 		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{
 			"access_token": "a", "refresh_token": "r", "expire_time": 7200, "uid": uid}})
 	}))
+}
+
+// hangingTokenServer answers token requests only after release is closed;
+// started is signaled when the first one arrives.
+func hangingTokenServer() (srv *httptest.Server, started chan struct{}, release chan struct{}) {
+	started, release = make(chan struct{}, 8), make(chan struct{})
+	srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		started <- struct{}{}
+		select {
+		case <-release:
+		case <-r.Context().Done():
+			return
+		}
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{
+			"access_token": "a", "refresh_token": "r", "expire_time": 7200, "uid": "u1"}})
+	}))
+	return srv, started, release
 }

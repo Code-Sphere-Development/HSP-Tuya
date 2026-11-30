@@ -19,6 +19,9 @@ import (
 const (
 	maxBody     = 4 << 20
 	tokenMargin = 60 * time.Second // a token is renewed this long before it expires
+	// minTokenLifetime applies if a token answer has no expire_time; it must
+	// exceed tokenMargin or the token would be renewed on every call.
+	minTokenLifetime = 5 * time.Minute
 )
 
 // Result codes of the OpenAPI the client reacts to.
@@ -100,19 +103,23 @@ type client struct {
 	now    func() time.Time
 	nonce  func() string
 
-	mu  sync.Mutex // guards tok (and serializes token requests)
-	tok tokenInfo
+	mu     sync.RWMutex // guards tok; never held over network I/O
+	tok    tokenInfo
+	tokSem chan struct{} // one token request at a time; waiting honours the context
 }
 
 func newClient(base, id, secret string) *client {
-	return &client{base: base, id: id, secret: secret, http: &http.Client{Timeout: 20 * time.Second},
-		now: time.Now, nonce: newNonce}
+	return &client{base: base, id: id, secret: secret, now: time.Now, nonce: newNonce, tokSem: make(chan struct{}, 1),
+		http: &http.Client{Timeout: 20 * time.Second,
+			// The signed headers must never follow a redirect to another host.
+			CheckRedirect: func(*http.Request, []*http.Request) error { return http.ErrUseLastResponse }}}
 }
 
-// connected says whether the client holds a token.
+// connected says whether the client holds a token. It never waits for a
+// token request in progress.
 func (c *client) connected() bool {
-	c.mu.Lock()
-	defer c.mu.Unlock()
+	c.mu.RLock()
+	defer c.mu.RUnlock()
 	return c.tok.access != ""
 }
 
@@ -137,18 +144,41 @@ func (c *client) call(ctx context.Context, method, path string, query url.Values
 	}
 }
 
+// cachedToken returns the current token if it is valid for longer than the
+// renewal margin.
+func (c *client) cachedToken() (tokenInfo, bool) {
+	c.mu.RLock()
+	defer c.mu.RUnlock()
+	return c.tok, c.tok.access != "" && c.now().Add(tokenMargin).Before(c.tok.expires)
+}
+
 // ensureToken returns a valid token: the current one, a renewed one shortly
-// before it expires, or a new one.
+// before it expires, or a new one. Token requests are serialized, but the
+// state lock is not held while one is in progress; concurrent callers wait
+// for it (or for ctx).
 func (c *client) ensureToken(ctx context.Context) (tokenInfo, error) {
-	c.mu.Lock()
-	defer c.mu.Unlock()
-	if c.tok.access != "" && c.now().Add(tokenMargin).Before(c.tok.expires) {
-		return c.tok, nil
+	if tok, ok := c.cachedToken(); ok {
+		return tok, nil
 	}
-	if validID.MatchString(c.tok.refresh) {
-		tok, err := c.requestToken(ctx, "/v1.0/token/"+url.PathEscape(c.tok.refresh), nil)
+	select {
+	case c.tokSem <- struct{}{}:
+		defer func() { <-c.tokSem }()
+	case <-ctx.Done():
+		return tokenInfo{}, ctx.Err()
+	}
+	if tok, ok := c.cachedToken(); ok { // another call got one meanwhile
+		return tok, nil
+	}
+	c.mu.RLock()
+	old := c.tok
+	c.mu.RUnlock()
+	if validID.MatchString(old.refresh) {
+		tok, err := c.requestToken(ctx, "/v1.0/token/"+url.PathEscape(old.refresh), nil)
 		if err == nil {
-			c.tok = tok
+			if tok.uid == "" {
+				tok.uid = old.uid // a renewal may leave the user out
+			}
+			c.setToken(tok)
 			return tok, nil
 		}
 		if ctx.Err() != nil {
@@ -158,11 +188,17 @@ func (c *client) ensureToken(ctx context.Context) (tokenInfo, error) {
 	}
 	tok, err := c.requestToken(ctx, "/v1.0/token", url.Values{"grant_type": {"1"}})
 	if err != nil {
-		c.tok = tokenInfo{}
+		c.setToken(tokenInfo{})
 		return tokenInfo{}, err
 	}
-	c.tok = tok
+	c.setToken(tok)
 	return tok, nil
+}
+
+func (c *client) setToken(tok tokenInfo) {
+	c.mu.Lock()
+	c.tok = tok
+	c.mu.Unlock()
 }
 
 // dropToken forgets the token with access token access, unless a concurrent
@@ -190,11 +226,15 @@ func (c *client) requestToken(ctx context.Context, path string, query url.Values
 	if json.Unmarshal(data, &res) != nil || res.AccessToken == "" {
 		return tokenInfo{}, errors.New("tuya token answer has an unexpected shape")
 	}
+	lifetime := time.Duration(res.ExpireTime) * time.Second
+	if lifetime <= 0 {
+		lifetime = minTokenLifetime // the answer names none
+	}
 	if res.UID != "" && !validID.MatchString(res.UID) {
 		return tokenInfo{}, errors.New("tuya token answer has an invalid user ID")
 	}
 	return tokenInfo{access: res.AccessToken, refresh: res.RefreshToken, uid: res.UID,
-		expires: c.now().Add(time.Duration(res.ExpireTime) * time.Second)}, nil
+		expires: c.now().Add(lifetime)}, nil
 }
 
 // send does one signed request and returns the "result" of the answer.
