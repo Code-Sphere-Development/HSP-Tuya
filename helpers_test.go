@@ -1,7 +1,9 @@
 package main
 
 import (
+	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"net/http"
 	"net/http/httptest"
@@ -10,6 +12,8 @@ import (
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 const (
@@ -292,5 +296,158 @@ func (c *fakeClock) advance(d time.Duration) {
 func newStatusServer(status int) *httptest.Server {
 	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
 		http.Error(w, "forced", status)
+	}))
+}
+
+// recSink records what the plugin reports.
+type recSink struct {
+	mu      sync.Mutex
+	devices map[string]pluginsdk.Device
+	removed []string
+	states  map[string]recState
+	nStates int
+	logs    []string
+}
+
+type recState struct {
+	Avail    pluginsdk.Availability
+	Reason   string
+	Reported map[string]any
+}
+
+func newRecSink() *recSink {
+	return &recSink{devices: map[string]pluginsdk.Device{}, states: map[string]recState{}}
+}
+
+func (s *recSink) UpsertDevice(d pluginsdk.Device) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.devices[d.ExternalID] = d
+	return nil
+}
+
+func (s *recSink) RemoveDevice(id string) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.removed = append(s.removed, id)
+	delete(s.devices, id)
+	return nil
+}
+
+func (s *recSink) StateWithReason(id string, a pluginsdk.Availability, reason string, reported any) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	st := recState{Avail: a, Reason: reason}
+	if reported != nil {
+		b, _ := json.Marshal(reported)
+		_ = json.Unmarshal(b, &st.Reported)
+	}
+	s.states[id] = st
+	s.nStates++
+	return nil
+}
+
+func (s *recSink) Logf(level, format string, args ...any) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.logs = append(s.logs, level+": "+fmt.Sprintf(format, args...))
+}
+
+func (s *recSink) state(id string) recState {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.states[id]
+}
+
+func (s *recSink) device(id string) (pluginsdk.Device, bool) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	d, ok := s.devices[id]
+	return d, ok
+}
+
+func (s *recSink) stateCount() int {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.nStates
+}
+
+// everything is all that was reported or logged, as one text.
+func (s *recSink) everything() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	b, _ := json.Marshal(struct {
+		D map[string]pluginsdk.Device
+		S map[string]recState
+		R []string
+		L []string
+	}{s.devices, s.states, s.removed, s.logs})
+	return string(b)
+}
+
+func (s *recSink) allLogs() string {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return strings.Join(s.logs, "\n")
+}
+
+func configJSON(t testing.TB, over map[string]any) json.RawMessage {
+	t.Helper()
+	cfg := map[string]any{"access_id": testClientID, "access_secret": testSecret}
+	for k, v := range over {
+		cfg[k] = v
+	}
+	b, err := json.Marshal(cfg)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return b
+}
+
+// startedHandler starts a handler against api; polling beyond the first
+// cycle only happens on refresh.
+func startedHandler(t *testing.T, api *fakeAPI, raw json.RawMessage) (*handler, *recSink) {
+	t.Helper()
+	h := &handler{baseURL: api.srv.URL, pollEvery: time.Hour}
+	out := newRecSink()
+	ctx, cancel := context.WithCancel(context.Background())
+	t.Cleanup(cancel)
+	if raw == nil {
+		raw = configJSON(t, nil)
+	}
+	if err := h.start(ctx, out, raw); err != nil {
+		t.Fatal(err)
+	}
+	return h, out
+}
+
+// waitFor polls cond until it holds.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
+}
+
+// polled loads all fixtures, starts a handler and waits for the first
+// cycle to finish (the devices are read in one block, sorted by ID: the
+// water sensor is last).
+func polled(t *testing.T, api *fakeAPI) (*handler, *recSink) {
+	t.Helper()
+	api.load(allFixtures()...)
+	h, out := startedHandler(t, api, nil)
+	waitFor(t, "first poll", func() bool { return out.state(capID("water1", "watersensor_state")).Avail == pluginsdk.Available })
+	return h, out
+}
+
+// newTokenServer grants tokens whose user ID is uid.
+func newTokenServer(uid string) *httptest.Server {
+	return httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, _ *http.Request) {
+		_ = json.NewEncoder(w).Encode(map[string]any{"success": true, "result": map[string]any{
+			"access_token": "a", "refresh_token": "r", "expire_time": 7200, "uid": uid}})
 	}))
 }

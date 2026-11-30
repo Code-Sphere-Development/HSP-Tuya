@@ -38,10 +38,10 @@ func sign(secret string, p signParams) string {
 	return strings.ToUpper(hex.EncodeToString(mac.Sum(nil)))
 }
 
-// canonicalURL is the path followed by the query pairs sorted by key and
-// joined with "&". The values are not escaped: they are IDs and fixed words
-// (letters, digits, commas), and the request is sent with exactly this
-// text, so the signed and the sent URL cannot differ.
+// canonicalURL is the path followed by the query: keys sorted, every value
+// of a key (in order), pairs joined with "&", keys and values escaped. Commas
+// stay as they are (a device_ids list). send uses exactly this text as the
+// query of the request, so the signed and the sent URL cannot differ.
 func canonicalURL(path string, query url.Values) string {
 	if len(query) == 0 {
 		return path
@@ -51,11 +51,17 @@ func canonicalURL(path string, query url.Values) string {
 		keys = append(keys, k)
 	}
 	sort.Strings(keys)
-	pairs := make([]string, 0, len(keys))
+	var pairs []string
 	for _, k := range keys {
-		pairs = append(pairs, k+"="+query.Get(k))
+		for _, v := range query[k] {
+			pairs = append(pairs, escapeQuery(k)+"="+escapeQuery(v))
+		}
 	}
 	return path + "?" + strings.Join(pairs, "&")
+}
+
+func escapeQuery(s string) string {
+	return strings.ReplaceAll(url.QueryEscape(s), "%2C", ",")
 }
 
 // newNonce is a random UUID (version 4) without dashes.

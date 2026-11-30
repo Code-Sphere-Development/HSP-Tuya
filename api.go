@@ -59,25 +59,54 @@ func decodeDevices(data json.RawMessage) ([]deviceEntry, error) {
 	return wrapped.Devices, nil
 }
 
+// safeDevices drops entries whose ID is not a plain ID: it becomes part of
+// request paths.
+func safeDevices(list []deviceEntry, err error) ([]deviceEntry, error) {
+	if err != nil {
+		return nil, err
+	}
+	out := list[:0]
+	for _, e := range list {
+		if validID.MatchString(e.ID) {
+			out = append(out, e)
+		}
+	}
+	return out, nil
+}
+
+var errInvalidID = errors.New("invalid device ID")
+
+// devicePath is the path below a device, or an error for an invalid ID.
+func devicePath(id, tail string) (string, error) {
+	if !validID.MatchString(id) {
+		return "", errInvalidID
+	}
+	return "/v1.0/devices/" + url.PathEscape(id) + tail, nil
+}
+
 // devices lists the devices linked to the cloud project's user.
 func (c *client) devices(ctx context.Context) ([]deviceEntry, error) {
 	tok, err := c.ensureToken(ctx)
 	if err != nil {
 		return nil, err
 	}
-	if tok.uid == "" {
+	if !validID.MatchString(tok.uid) {
 		return nil, errors.New("tuya token answer has no user ID")
 	}
-	data, err := c.call(ctx, http.MethodGet, "/v1.0/users/"+tok.uid+"/devices", nil, nil)
+	data, err := c.call(ctx, http.MethodGet, "/v1.0/users/"+url.PathEscape(tok.uid)+"/devices", nil, nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeDevices(data)
+	return safeDevices(decodeDevices(data))
 }
 
 // specifications reads the DPs of one device.
 func (c *client) specifications(ctx context.Context, id string) (*specSet, error) {
-	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices/"+id+"/specifications", nil, nil)
+	path, err := devicePath(id, "/specifications")
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.call(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -93,16 +122,25 @@ func (c *client) batchStatus(ctx context.Context, ids []string) ([]deviceEntry, 
 	if len(ids) > maxBatch {
 		return nil, errors.New("too many devices for one status call")
 	}
+	for _, id := range ids {
+		if !validID.MatchString(id) {
+			return nil, errInvalidID
+		}
+	}
 	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices", url.Values{"device_ids": {strings.Join(ids, ",")}}, nil)
 	if err != nil {
 		return nil, err
 	}
-	return decodeDevices(data)
+	return safeDevices(decodeDevices(data))
 }
 
 // deviceStatus reads the status of one device.
 func (c *client) deviceStatus(ctx context.Context, id string) (map[string]any, error) {
-	data, err := c.call(ctx, http.MethodGet, "/v1.0/devices/"+id+"/status", nil, nil)
+	path, err := devicePath(id, "/status")
+	if err != nil {
+		return nil, err
+	}
+	data, err := c.call(ctx, http.MethodGet, path, nil, nil)
 	if err != nil {
 		return nil, err
 	}
@@ -121,6 +159,10 @@ type dpCommand struct {
 
 // sendCommands sets DPs of one device.
 func (c *client) sendCommands(ctx context.Context, id string, cmds []dpCommand) error {
-	_, err := c.call(ctx, http.MethodPost, "/v1.0/devices/"+id+"/commands", nil, map[string]any{"commands": cmds})
+	path, err := devicePath(id, "/commands")
+	if err != nil {
+		return err
+	}
+	_, err = c.call(ctx, http.MethodPost, path, nil, map[string]any{"commands": cmds})
 	return err
 }

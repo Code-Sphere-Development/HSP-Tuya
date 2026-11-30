@@ -226,3 +226,66 @@ func TestHTTPErrorStatus(t *testing.T) {
 		t.Errorf("err = %v", err)
 	}
 }
+
+// TestInvalidIDsAreRejected: IDs from cloud answers cannot change the path
+// or query of a signed call.
+func TestInvalidIDsAreRejected(t *testing.T) {
+	f := newFakeAPI(t)
+	f.devs = []map[string]any{{"id": "good_1-A", "online": true}, {"id": "../x", "online": true}, {"id": "a?b", "online": true},
+		{"id": "a,b", "online": true}, {"id": "", "online": true}}
+	cl := f.newClient()
+	list, err := cl.devices(context.Background())
+	if err != nil || len(list) != 1 || list[0].ID != "good_1-A" {
+		t.Fatalf("list = %+v, %v", list, err)
+	}
+	ctx := context.Background()
+	before := f.callCount()
+	for _, id := range []string{"../x", "a/b", "a?b", "a#b", "a,b", "", "a b"} {
+		if _, err := cl.deviceStatus(ctx, id); err == nil {
+			t.Errorf("deviceStatus(%q) accepted", id)
+		}
+		if _, err := cl.specifications(ctx, id); err == nil {
+			t.Errorf("specifications(%q) accepted", id)
+		}
+		if err := cl.sendCommands(ctx, id, []dpCommand{{"a", true}}); err == nil {
+			t.Errorf("sendCommands(%q) accepted", id)
+		}
+		if _, err := cl.batchStatus(ctx, []string{"ok", id}); err == nil {
+			t.Errorf("batchStatus(%q) accepted", id)
+		}
+	}
+	if f.callCount() != before {
+		t.Error("a call with an invalid ID reached the cloud")
+	}
+}
+
+// TestInvalidUserIDInTokenAnswer: a uid with path characters is refused.
+func TestInvalidUserIDInTokenAnswer(t *testing.T) {
+	for _, uid := range []string{"../admin", "a/b", "a?b"} {
+		srv := newTokenServer(uid)
+		_, err := newClient(srv.URL, testClientID, testSecret).devices(context.Background())
+		srv.Close()
+		if err == nil || !strings.Contains(err.Error(), "invalid user ID") {
+			t.Errorf("uid %q: err = %v", uid, err)
+		}
+	}
+}
+
+// TestSignedQueryIsTheSentQuery: the query on the wire is the signed text,
+// also for several values and special characters.
+func TestSignedQueryIsTheSentQuery(t *testing.T) {
+	f := newFakeAPI(t)
+	cl := f.newClient()
+	_, err := cl.send(context.Background(), http.MethodGet, "/v1.0/echo", map[string][]string{"b": {"x y", "z&1"}, "a": {"1"}}, nil, "")
+	if err == nil { // the fake has no such route, but it checks the signature first
+		t.Log("unexpected success")
+	}
+	c := f.callsTo("GET /v1.0/echo")[0]
+	if c.Query != "a=1&b=x+y&b=z%261" {
+		t.Errorf("query = %q", c.Query)
+	}
+	var ae *apiError
+	if errors.As(err, &ae) && ae.Code == 1004 {
+		t.Error("signature rejected: signed and sent text differ")
+	}
+}

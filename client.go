@@ -9,7 +9,9 @@ import (
 	"io"
 	"net/http"
 	"net/url"
+	"regexp"
 	"strconv"
+	"strings"
 	"sync"
 	"time"
 )
@@ -78,6 +80,10 @@ func plainError(code int) string {
 	return ""
 }
 
+// validID is what IDs from cloud answers (device IDs, user ID) and refresh
+// tokens must look like before they become part of a request path.
+var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
 // tokenInfo is a granted access token with its refresh token.
 type tokenInfo struct {
 	access, refresh, uid string
@@ -139,8 +145,8 @@ func (c *client) ensureToken(ctx context.Context) (tokenInfo, error) {
 	if c.tok.access != "" && c.now().Add(tokenMargin).Before(c.tok.expires) {
 		return c.tok, nil
 	}
-	if c.tok.refresh != "" {
-		tok, err := c.requestToken(ctx, "/v1.0/token/"+c.tok.refresh, nil)
+	if validID.MatchString(c.tok.refresh) {
+		tok, err := c.requestToken(ctx, "/v1.0/token/"+url.PathEscape(c.tok.refresh), nil)
 		if err == nil {
 			c.tok = tok
 			return tok, nil
@@ -184,6 +190,9 @@ func (c *client) requestToken(ctx context.Context, path string, query url.Values
 	if json.Unmarshal(data, &res) != nil || res.AccessToken == "" {
 		return tokenInfo{}, errors.New("tuya token answer has an unexpected shape")
 	}
+	if res.UID != "" && !validID.MatchString(res.UID) {
+		return tokenInfo{}, errors.New("tuya token answer has an invalid user ID")
+	}
 	return tokenInfo{access: res.AccessToken, refresh: res.RefreshToken, uid: res.UID,
 		expires: c.now().Add(time.Duration(res.ExpireTime) * time.Second)}, nil
 }
@@ -199,10 +208,12 @@ func (c *client) send(ctx context.Context, method, path string, query url.Values
 	}
 	target := canonicalURL(path, query)
 	t, nonce := strconv.FormatInt(c.now().UnixMilli(), 10), c.nonce()
-	req, err := http.NewRequestWithContext(ctx, method, c.base+target, bytes.NewReader(raw))
+	req, err := http.NewRequestWithContext(ctx, method, c.base+path, bytes.NewReader(raw))
 	if err != nil {
 		return nil, errors.New("tuya request could not be created")
 	}
+	// the very text that was signed
+	req.URL.RawQuery = strings.TrimPrefix(strings.TrimPrefix(target, path), "?")
 	req.Header.Set("client_id", c.id)
 	req.Header.Set("sign", sign(c.secret, signParams{ClientID: c.id, AccessToken: accessToken, Time: t, Nonce: nonce,
 		Method: method, Path: target, Body: raw}))

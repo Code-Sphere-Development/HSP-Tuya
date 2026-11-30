@@ -68,6 +68,7 @@ func TestCanonicalURL(t *testing.T) {
 	}{
 		{"/v1.0/devices/d1/status", nil, "/v1.0/devices/d1/status"},
 		{"/v1.0/token", url.Values{"grant_type": {"1"}}, "/v1.0/token?grant_type=1"},
+		{"/v1.0/x", url.Values{"k": {"a b", "c&d"}, "a/b": {"1"}}, "/v1.0/x?a%2Fb=1&k=a+b&k=c%26d"},
 		{"/v1.0/devices", url.Values{"page_no": {"1"}, "device_ids": {"a,b"}, "a": {"x"}}, "/v1.0/devices?a=x&device_ids=a,b&page_no=1"},
 	} {
 		if got := canonicalURL(tc.path, tc.query); got != tc.want {
