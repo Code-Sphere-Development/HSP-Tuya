@@ -181,7 +181,7 @@ type lightDP struct {
 
 func findLight(dps map[string]*dpSpec) *lightDP {
 	sw := dps["switch_led"]
-	if sw == nil || sw.Type != "boolean" {
+	if sw == nil || sw.Type != "boolean" || !sw.Writable {
 		return nil
 	}
 	l := &lightDP{sw: sw, bright: firstDP(dps, "bright_value_v2", "bright_value"),

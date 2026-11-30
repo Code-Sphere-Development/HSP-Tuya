@@ -1,0 +1,79 @@
+# HSP-Tuya
+
+Tuya-Plugin für HomeSphere. Es bildet Tuya- und Smart-Life-Geräte über die **Tuya-Cloud-OpenAPI** (Tuya IoT Development
+Platform) ab. Plugin-ID: `tuya`. Eine lokale Steuerung (LAN-Protokoll) gibt es in v0.1 nicht.
+
+## Was es kann
+
+Jede Funktion (Data Point, DP) eines Geräts wird abgebildet:
+
+| DP-Codes | Funktion |
+|---|---|
+| `switch_led` mit `bright_value(_v2)`, `temp_value(_v2)`, `colour_data(_v2)`, `work_mode` | Licht (an/aus, Helligkeit 0–100 %, Farbtemperatur 2700–6500 K, Farbe) |
+| `switch`, `switch_1` … `switch_n`, `switch_usb1` … | Schalter (bei Steckdosen mit Hint `outlet`) |
+| `control`, `percent_control`, `percent_state` | Rollladen (auf, zu, stopp, Position) |
+| `temp_set`, `mode`, `switch` (Kategorie `wk`/`wkf`) | Thermostat |
+| `cur_power`, `cur_voltage`, `cur_current`, `add_ele` | Leistung, Spannung, Strom, Energie |
+| `va_temperature`, `temp_current`, `va_humidity`, `humidity_value`, `battery_percentage`, `battery_state` | Temperatur, Feuchte, Batterie |
+| `doorcontact_state`, `pir`, `presence_state`, `watersensor_state`, `smoke_sensor_status`, `smoke_sensor_state`, `co_state` | Tür-, Bewegungs-, Wasser-, Rauch-, CO-Melder |
+
+Alle übrigen DPs werden generisch abgebildet: schreibbar Boolean als Schalter, Integer als Zahl (min/max/step/Einheit), Enum als
+Auswahl; nur lesbar als Binärsensor, Sensor oder Text-Sensor. Json-, Raw- und unbekannte DPs erscheinen als
+**Diagnose-Funktion** mit dem Rohwert (der Kern legt sie deaktiviert an). Ganzzahlen werden mit `scale` umgerechnet.
+Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „nicht verfügbar“.
+
+## Einrichtung
+
+1. Auf [iot.tuya.com](https://iot.tuya.com) ein **Cloud-Projekt** anlegen (Rechenzentrum passend zur Region des App-Kontos wählen)
+   und die API-Dienste „Authorization Token Management“, „Device Status Notification“ und „IoT Core“ bzw. „Smart Home Basic Service“
+   abonnieren.
+2. Unter *Devices → Link App Account* das **Smart-Life-/Tuya-Konto** per QR-Code aus der App verknüpfen; die Geräte erscheinen
+   im Projekt.
+3. *Access ID* und *Access Secret* des Projekts kopieren.
+4. In der Verwaltung unter Plugins → Tuya konfigurieren:
+   - `region`: `cn`, `us`, `us-east`, `eu` (Standard), `eu-west`, `in` oder `sg` – das Rechenzentrum des Projekts,
+   - `access_id` und `access_secret` (das Secret versiegelt der Kern; es wird nie geloggt),
+   - `poll_seconds`: Abfrageintervall, 10–600, Standard 30.
+
+Die Plugin-Aktionen (nur Administratoren) sind `status` (verbunden, Anzahl Geräte, letzter Fehler im Klartext, letzte
+erfolgreiche Abfrage) und `refresh` (sofort neu abfragen). Der Status wird in Blöcken zu 20 Geräten abgefragt, die
+Geräteliste alle 10 Minuten.
+
+**Wichtig: Das Cloud-Abo des kostenlosen Testkontingents läuft ab und muss etwa alle 6 Monate im Tuya-Konto verlängert
+werden.** Danach melden die Abfragen die Fehlercodes 28841001–28841004 („Cloud-Abo fehlt/abgelaufen“); das Plugin zeigt das im
+Status an und versucht es beim nächsten Intervall erneut. Weitere Klartext-Fehler: 1004 (Signatur), 1005 (Client-ID), 1106
+(Gerät/Konto nicht verknüpft), 1114 (IP nicht freigegeben), 1199/1110 (zu viele Anfragen: eine Runde Pause).
+
+## Grenzen (v0.1)
+
+- Nur Cloud, kein LAN-Protokoll; ohne Internet keine Werte und keine Steuerung.
+- Keine Kameras, keine Szenen/Automationen der Tuya-App.
+- Die Abbildung folgt den Standard-DP-Codes; Geräte mit herstellerspezifischen Codes erscheinen über die generische Abbildung.
+- Die Position von Rollläden wird unverändert übernommen (0–100); bei Geräten mit umgekehrter Richtung ist sie gespiegelt.
+- Der `local_key` der Geräte wird nie gespeichert, geloggt oder gemeldet.
+
+## Entwicklung
+
+Das Plugin nutzt das Go-SDK `github.com/Code-Sphere-Development/HomeSphere/sdk/go`. `go.mod` pinnt eine feste Version; zum
+Entwickeln gegen den lokalen Kern-Checkout wird dessen SDK über ein (gitignoriertes) `go.work` eingebunden:
+
+```
+go 1.27
+
+use .
+use <Pfad zum HomeSphere-Checkout>/sdk/go
+```
+
+Die Tests sprechen nie die echte Cloud an: ein `httptest`-Server bildet die API nach (`helpers_test.go`) und prüft dabei die
+Signatur jeder Anfrage.
+
+Aufbau: `sign.go` (Signatur), `client.go` (Token, Aufrufe, Fehlercodes), `api.go` (Endpunkte, ID-Prüfung), `dp.go`
+(Spezifikationen, Skalierung), `mapping.go` (Funktionen), `commands.go` (Befehle auf DP-Befehle), `bridge.go` (Geräte und
+Zustände melden), `poll.go` (Abfrageschleife), `main.go` (Handler), `actions.go`, `config.go`.
+
+## Make-Targets
+
+- `make build` baut `plugin/plugin-tuya` (statisch, `CGO_ENABLED=0`).
+- `make test` führt `go test ./...` aus.
+- `make check` baut und prüft das Paket per `$(SMARTHOME) market pack`.
+- `make package` erzeugt `dist/tuya-<version>-<os>-<arch>.tar.gz` je Eintrag in `PLATFORMS`.
