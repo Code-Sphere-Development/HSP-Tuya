@@ -183,6 +183,10 @@ func sortedCodes(dps map[string]*dpSpec) []string {
 // quote their limits).
 func toNumber(v any) (float64, bool) {
 	switch n := v.(type) {
+	case int:
+		return float64(n), true
+	case int64:
+		return float64(n), true
 	case float64:
 		return n, !math.IsNaN(n) && !math.IsInf(n, 0)
 	case string:
