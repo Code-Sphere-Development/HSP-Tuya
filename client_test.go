@@ -386,3 +386,25 @@ func TestRedirectsAreNotFollowed(t *testing.T) {
 		t.Error("the redirect was followed")
 	}
 }
+
+func TestLifetimeIsClamped(t *testing.T) {
+	for in, want := range map[float64]time.Duration{-5: minTokenLifetime, 0: minTokenLifetime, 10: minTokenLifetime,
+		300: minTokenLifetime, 7200: 2 * time.Hour, 1e9: maxTokenLifetime, 1e300: maxTokenLifetime} {
+		if got := clampLifetime(in); got != want {
+			t.Errorf("clampLifetime(%v) = %v, want %v", in, got, want)
+		}
+	}
+	// a tiny expire_time must not mean "renew on every call"
+	f := newFakeAPI(t)
+	statusDevice(f)
+	f.expire = 10
+	cl := f.newClient()
+	for i := 0; i < 3; i++ {
+		if _, err := cl.deviceStatus(context.Background(), "d1"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if g, r := f.tokenCounts(); g != 1 || r != 0 {
+		t.Errorf("grants %d, renewals %d, want 1 and 0", g, r)
+	}
+}

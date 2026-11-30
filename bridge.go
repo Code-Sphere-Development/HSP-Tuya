@@ -255,7 +255,15 @@ func (b *bridge) commanded(id string, epoch int, cmds []dpCommand) bool {
 	for _, c := range cmds {
 		values[c.Code] = c.Value
 	}
-	ds.cmd = &pendingCmd{values: values, until: b.now().Add(b.grace)}
+	now := b.now()
+	if ds.cmd != nil && now.Before(ds.cmd.until) { // a second command: keep what the first one set
+		for k, v := range ds.cmd.values {
+			if _, again := values[k]; !again {
+				values[k] = v
+			}
+		}
+	}
+	ds.cmd = &pendingCmd{values: values, until: now.Add(b.grace)}
 	status := ds.status
 	if status == nil {
 		status = statusMap(ds.entry.Status)

@@ -68,8 +68,8 @@ func (h *handler) begin(cfg config) {
 		base = baseURLs[cfg.Region]
 	}
 	h.cfg, h.configured = cfg, true
-	h.health.reset()
-	epoch := h.b.nextEpoch() // what the previous loop still reads is dropped
+	epoch := h.b.nextEpoch() // what the previous loop still reads is dropped ...
+	h.health.reset()         // ... so it cannot add an old error after this
 	h.cl = newClient(base, cfg.AccessID, cfg.AccessSecret)
 	rctx, cancel := context.WithCancel(h.ctx)
 	h.stop = cancel
@@ -85,8 +85,8 @@ func (h *handler) unconfigure() {
 		h.stop = nil
 	}
 	h.cl, h.configured = nil, false
-	h.health.reset()
 	h.b.nextEpoch() // reads and commands in flight must not report any more
+	h.health.reset()
 	h.mu.Unlock()
 	h.b.markAll("not_configured")
 }

@@ -160,3 +160,23 @@ func TestHealthPerSource(t *testing.T) {
 		t.Errorf("after reset: %q %v", e, ok)
 	}
 }
+
+// TestSecondCommandKeepsTheFirstOnesValues: two commands within the grace
+// period; a lagging read returns the old values for both, both stay.
+func TestSecondCommandKeepsTheFirstOnesValues(t *testing.T) {
+	b, out, epoch, clock := testBridge(t)
+	b.commanded("plug1", epoch, []dpCommand{{"switch_2", true}})
+	clock.advance(2 * time.Second)
+	b.commanded("plug1", epoch, []dpCommand{{"switch_3", false}})
+	clock.advance(2 * time.Second) // 4 s after the first, 2 s after the second
+	old := map[string]any{"switch_1": true, "switch_2": false, "switch_3": true}
+	b.update(b.tickets([]string{"plug1"}, epoch)["plug1"], nil, old, nil)
+	if switchOn(out, "switch_2") != true || switchOn(out, "switch_3") != false {
+		t.Errorf("switch_2 = %v, switch_3 = %v", switchOn(out, "switch_2"), switchOn(out, "switch_3"))
+	}
+	clock.advance(2 * time.Second) // the second command's grace is over
+	b.update(b.tickets([]string{"plug1"}, epoch)["plug1"], nil, old, nil)
+	if switchOn(out, "switch_2") != false || switchOn(out, "switch_3") != true {
+		t.Error("the cloud's values do not count after the grace period")
+	}
+}

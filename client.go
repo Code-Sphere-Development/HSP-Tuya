@@ -22,6 +22,7 @@ const (
 	// minTokenLifetime applies if a token answer has no expire_time; it must
 	// exceed tokenMargin or the token would be renewed on every call.
 	minTokenLifetime = 5 * time.Minute
+	maxTokenLifetime = 30 * 24 * time.Hour
 )
 
 // Result codes of the OpenAPI the client reacts to.
@@ -86,6 +87,19 @@ func plainError(code int) string {
 // validID is what IDs from cloud answers (device IDs, user ID) and refresh
 // tokens must look like before they become part of a request path.
 var validID = regexp.MustCompile(`^[A-Za-z0-9_-]{1,128}$`)
+
+// clampLifetime turns expire_time (seconds) into a lifetime between
+// minTokenLifetime and maxTokenLifetime, whatever the answer says (also
+// nothing, tiny or absurdly large values).
+func clampLifetime(seconds float64) time.Duration {
+	if !(seconds > minTokenLifetime.Seconds()) { // also NaN
+		return minTokenLifetime
+	}
+	if seconds > maxTokenLifetime.Seconds() {
+		return maxTokenLifetime
+	}
+	return time.Duration(seconds) * time.Second
+}
 
 // tokenInfo is a granted access token with its refresh token.
 type tokenInfo struct {
@@ -226,10 +240,7 @@ func (c *client) requestToken(ctx context.Context, path string, query url.Values
 	if json.Unmarshal(data, &res) != nil || res.AccessToken == "" {
 		return tokenInfo{}, errors.New("tuya token answer has an unexpected shape")
 	}
-	lifetime := time.Duration(res.ExpireTime) * time.Second
-	if lifetime <= 0 {
-		lifetime = minTokenLifetime // the answer names none
-	}
+	lifetime := clampLifetime(res.ExpireTime)
 	if res.UID != "" && !validID.MatchString(res.UID) {
 		return tokenInfo{}, errors.New("tuya token answer has an invalid user ID")
 	}

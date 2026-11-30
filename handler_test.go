@@ -659,3 +659,36 @@ func TestSpecificationErrorDoesNotStickForever(t *testing.T) {
 		t.Errorf("last_error = %v after the specifications were read", e)
 	}
 }
+
+// TestRateLimitDoesNotMakeDevicesUnavailable: a throttling cloud is no
+// failure of the devices, however many rounds it lasts.
+func TestRateLimitDoesNotMakeDevicesUnavailable(t *testing.T) {
+	api := newFakeAPI(t)
+	h, out := polled(t, api)
+	api.force(routeBatch, 1199)
+	for i := 0; i < 3*failuresBeforeUnavailable; i++ { // limited and skipped rounds alternate
+		waitCycles(t, h, 1)
+	}
+	if st := out.state("light1/light"); st.Avail != pluginsdk.Available {
+		t.Errorf("after throttled rounds: %+v", st)
+	}
+	if n := len(api.callsTo(routeBatch)); n < 2 {
+		t.Errorf("%d status calls: the cloud was not throttling", n)
+	}
+}
+
+// TestNewEpochBeforeHealthReset: begin and unconfigure end the epoch first,
+// so the old loop cannot record an error after the reset.
+func TestNewEpochBeforeHealthReset(t *testing.T) {
+	api := newFakeAPI(t)
+	h, _ := polled(t, api)
+	old := h.b.currentEpoch()
+	h.unconfigure()
+	if h.live(old) {
+		t.Error("the old epoch is still live after unconfigure")
+	}
+	h.failed(context.Background(), old, "device list", errors.New("late error"))
+	if e, _ := h.health.get(); e != "" {
+		t.Errorf("an old loop recorded %q", e)
+	}
+}
