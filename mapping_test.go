@@ -325,18 +325,47 @@ func TestStepSnapping(t *testing.T) {
 	}
 }
 
-// TestFixedKeysDoNotShadowDPs: DPs named light, cover or climate keep their
-// own capability next to the grouped one.
-func TestFixedKeysDoNotShadowDPs(t *testing.T) {
+// TestKeyCollisionsKeepEveryDP: DPs named light, dp_light and the light's
+// switch_led are three capabilities with distinct keys, and each command
+// reaches its own DP.
+func TestKeyCollisionsKeepEveryDP(t *testing.T) {
 	fx := fxLight()
-	fx.specs["functions"] = append(fx.specs["functions"].([]any), boolDP("light"), boolDP("cover"))
-	fx.entry["status"] = append(fx.entry["status"].([]any), m{"code": "light", "value": true}, m{"code": "cover", "value": false})
+	fx.specs["functions"] = append(fx.specs["functions"].([]any), boolDP("light"), boolDP("dp_light"), boolDP("dp_light_2"))
+	fx.entry["status"] = append(fx.entry["status"].([]any), m{"code": "light", "value": true}, m{"code": "dp_light", "value": false},
+		m{"code": "dp_light_2", "value": true})
 	v, status := mapFixture(t, fx)
+	seen := map[string]bool{}
+	for _, c := range v.dev.Capabilities {
+		if seen[c.ExternalID] {
+			t.Errorf("duplicate external ID %s", c.ExternalID)
+		}
+		seen[c.ExternalID] = true
+	}
+	if len(v.dev.Capabilities) != 4 { // the grouped light and three generic switches
+		t.Fatalf("keys = %v", v.keys())
+	}
 	if v.get(t, "light").cap.Type != pluginsdk.TypeLight {
-		t.Error("the light was replaced")
+		t.Error("the grouped light lost its key")
 	}
-	if s := v.get(t, "dp_light"); s.cap.Type != pluginsdk.TypeSwitch || s.state(status)["on"] != true {
-		t.Errorf("dp_light = %+v", s.cap)
+	// the DPs sort as dp_light, dp_light_2, light: the first two keep their codes
+	cmdCode := func(key string) string {
+		t.Helper()
+		got, err := v.get(t, key).command("turn_on", nil, status)
+		if err != nil || len(got) != 1 {
+			t.Fatalf("%s: %v, %v", key, got, err)
+		}
+		return got[0].Code
 	}
-	v.get(t, "dp_cover")
+	if got := cmdCode("light"); got != "switch_led" {
+		t.Errorf("light -> %s", got)
+	}
+	if got := cmdCode("dp_light"); got != "dp_light" {
+		t.Errorf("dp_light -> %s", got)
+	}
+	if got := cmdCode("dp_light_2"); got != "dp_light_2" {
+		t.Errorf("dp_light_2 -> %s", got)
+	}
+	if got := cmdCode("dp_light_3"); got != "light" {
+		t.Errorf("dp_light_3 -> %s", got)
+	}
 }

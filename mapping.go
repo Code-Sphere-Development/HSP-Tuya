@@ -47,9 +47,6 @@ func buildDevice(entry deviceEntry, specs *specSet, status map[string]any) (plug
 	caps := map[string]capSpec{}
 	for _, s := range specsFor(category, mergeDPs(specs, status)) {
 		s.cap.ExternalID = capID(entry.ID, s.cap.Key)
-		if _, dup := caps[s.cap.ExternalID]; dup {
-			continue
-		}
 		dev.Capabilities = append(dev.Capabilities, s.cap)
 		caps[s.cap.ExternalID] = s
 	}
@@ -67,7 +64,7 @@ func specsFor(category string, dps map[string]*dpSpec) []capSpec {
 	} {
 		specs = append(specs, group(category, dps, used)...)
 	}
-	return specs
+	return uniqueKeys(specs)
 }
 
 func capID(id, key string) string { return id + "/" + key }
@@ -529,7 +526,6 @@ func genericSpecs(_ string, dps map[string]*dpSpec, used map[string]bool) []capS
 			continue
 		}
 		d := dps[code]
-		before := len(specs)
 		switch {
 		case d.Type == "boolean" && d.Writable:
 			specs = append(specs, boolSwitch(d))
@@ -546,17 +542,30 @@ func genericSpecs(_ string, dps map[string]*dpSpec, used map[string]bool) []capS
 		default: // json, raw, bitmap, unknown types
 			specs = append(specs, textSensor(d, true))
 		}
-		// A DP named like a fixed capability (light, cover, climate) must not
-		// shadow it, nor be dropped.
-		if fixedKeys[code] {
-			specs[before].cap.Key = "dp_" + code
-		}
 	}
 	return specs
 }
 
-// fixedKeys are the keys of the capabilities that stand for several DPs.
-var fixedKeys = map[string]bool{"light": true, "cover": true, "climate": true}
+// uniqueKeys makes all capability keys of a device distinct, in order: the
+// first one keeps its key (the grouped light, cover and climate come before
+// the generic DPs), a later clash gets "dp_" in front and, if that is taken
+// too, a number behind. Nothing is dropped and no key is reused.
+func uniqueKeys(specs []capSpec) []capSpec {
+	taken := map[string]bool{}
+	for i := range specs {
+		key := specs[i].cap.Key
+		if taken[key] {
+			cand := "dp_" + key
+			for n := 2; taken[cand]; n++ {
+				cand = fmt.Sprintf("dp_%s_%d", key, n)
+			}
+			key = cand
+		}
+		taken[key] = true
+		specs[i].cap.Key = key
+	}
+	return specs
+}
 
 func numericSensor(d *dpSpec, name, unit, hint string, diag bool) capSpec {
 	var attrs map[string]any
