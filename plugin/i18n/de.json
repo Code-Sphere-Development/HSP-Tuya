@@ -1,0 +1,6 @@
+{
+  "tuya.config.region": "Rechenzentrum des Tuya-Cloud-Projekts (z. B. eu = Mitteleuropa)",
+  "tuya.config.access_id": "Access ID (Client-ID) des Cloud-Projekts",
+  "tuya.config.access_secret": "Access Secret des Cloud-Projekts",
+  "tuya.config.poll_seconds": "Abfrageintervall in Sekunden (10–600)"
+}

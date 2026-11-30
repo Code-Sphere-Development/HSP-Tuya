@@ -1,0 +1,11 @@
+id: tuya
+name: {de: Tuya, en: Tuya}
+version: 0.1.0
+protocol: 1
+executable: plugin-tuya   # built by `make build` (go build .)
+config_schema: schema.json
+translations: i18n
+ui:
+  actions:   # admin-only: they reveal the state of the cloud connection
+    - {id: status, min: admin}
+    - {id: refresh, min: admin}

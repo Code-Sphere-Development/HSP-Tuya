@@ -1,0 +1,40 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "type": "object",
+  "required": [
+    "access_id",
+    "access_secret"
+  ],
+  "properties": {
+    "region": {
+      "type": "string",
+      "enum": [
+        "cn",
+        "us",
+        "us-east",
+        "eu",
+        "eu-west",
+        "in",
+        "sg"
+      ],
+      "default": "eu",
+      "title": "tuya.config.region"
+    },
+    "access_id": {
+      "type": "string",
+      "title": "tuya.config.access_id"
+    },
+    "access_secret": {
+      "type": "string",
+      "format": "password",
+      "title": "tuya.config.access_secret"
+    },
+    "poll_seconds": {
+      "type": "integer",
+      "minimum": 10,
+      "maximum": 600,
+      "default": 30,
+      "title": "tuya.config.poll_seconds"
+    }
+  }
+}
