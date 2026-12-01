@@ -21,8 +21,16 @@ Alle übrigen DPs werden generisch abgebildet: schreibbar Boolean als Schalter, 
 Auswahl; nur lesbar als Binärsensor, Sensor oder Text-Sensor. Json-, Raw- und unbekannte DPs erscheinen als
 **Diagnose-Funktion** mit dem Rohwert (der Kern legt sie deaktiviert an). Ganzzahlen werden mit `scale` umgerechnet.
 Die Namen der Funktionen folgen der Systemsprache von HomeSphere (Deutsch oder Englisch, Standard Deutsch), z. B. `pump_reset` →
-„Pumpe zurücksetzen“; nummerierte Varianten bekommen eine Nummer („Schalter 2“, „USB 1“). Unbekannte DP-Codes behalten den
-lesbaren Namen aus dem Code. Gerätenamen kommen aus der Tuya-App und bleiben unverändert.
+„Pumpe zurücksetzen“. Die Tabelle (`names.go`, `names_std.go`) deckt Tuyas Standard-Befehlssätze der gängigen Kategorien ab (Licht,
+Streifen, Schalter, Steckdose, Rollo, Thermostat, Klima-, Luft- und Wassersensoren, Melder, Luftreiniger, Ventilator,
+Luftbefeuchter, Entfeuchter, Saugroboter, Heizung, Schloss, Kamera, Futterautomat, Trinkbrunnen), damit Geräte schon bei der
+Einrichtung sinnvolle Namen haben. Nummerierte Varianten bekommen bei jedem bekannten Code eine Nummer („Schalter 2“, „USB 1“,
+„Helligkeit 2“). Unbekannte DP-Codes behalten den lesbaren Namen aus dem Code („child_lock_2“ → „Child lock 2“).
+
+Auch die Optionen von Auswahl-Funktionen und Thermostat-Modi werden übersetzt (`names_enum.go`, z. B. `relay_status`:
+`power_on`/`power_off`/`last` → „An“/„Aus“/„Letzter Zustand“). Die Attribute der Funktion behalten die Rohwerte in `options`
+bzw. `modes` (für Befehle) und tragen die Bezeichnungen zusätzlich in `option_labels` bzw. `mode_labels` (Wert → Bezeichnung);
+unbekannte Werte erscheinen nur mit ihrem Rohwert. Gerätenamen kommen aus der Tuya-App und bleiben unverändert.
 
 Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „nicht verfügbar“.
 

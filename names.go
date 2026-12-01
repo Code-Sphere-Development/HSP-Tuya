@@ -4,6 +4,8 @@ import (
 	"regexp"
 	"strconv"
 	"strings"
+
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 )
 
 // defaultLocale is used when the core sends no or an unknown language.
@@ -93,9 +95,23 @@ var nameEN = map[string]string{
 	"sd_storge": "SD storage", "siren_switch": "Siren",
 }
 
-// numbered matches a code with a trailing number: switch_2, switch_usb1,
-// countdown_1.
+// numbered matches a code or value with a trailing number: switch_2,
+// switch_usb1, countdown_1, level_3.
 var numbered = regexp.MustCompile(`^(.*?)_?([0-9]+)$`)
+
+// splitNumber splits a trailing number off a code: "switch_usb1" becomes
+// "switch_usb" and "1". The base is empty if there is no number or nothing
+// but the number.
+func splitNumber(code string) (base, num string) {
+	m := numbered.FindStringSubmatch(code)
+	if m == nil || m[1] == "" {
+		return "", ""
+	}
+	if n, err := strconv.Atoi(m[2]); err == nil {
+		return m[1], strconv.Itoa(n)
+	}
+	return m[1], m[2]
+}
 
 // capName returns the name of the capability with the given key in the
 // locale (normalized here), and false for a code the table does not know;
@@ -109,23 +125,38 @@ func capName(locale, key string) (string, bool) {
 	if n, ok := table[key]; ok {
 		return n, true
 	}
-	if m := numbered.FindStringSubmatch(key); m != nil {
-		if n, ok := table[m[1]]; ok {
-			if num, err := strconv.Atoi(m[2]); err == nil {
-				return n + " " + strconv.Itoa(num), true
-			}
+	if base, num := splitNumber(key); base != "" {
+		if n, ok := table[base]; ok {
+			return n + " " + num, true
 		}
 	}
 	return "", false
 }
 
 // localizeNames gives the capabilities their name in the locale where the
-// code is known. It runs before the keys are made unique, while a key is
-// still the DP code.
+// code is known, and the options of selects and thermostat modes their
+// labels ("option_labels", "mode_labels": value to label; options without a
+// label are left out and show their raw value). It runs before the keys
+// are made unique, while a key is still the DP code.
 func localizeNames(specs []capSpec, locale string) {
 	for i := range specs {
-		if n, ok := capName(locale, specs[i].cap.Key); ok {
-			specs[i].cap.Name = n
+		c := &specs[i].cap
+		if n, ok := capName(locale, c.Key); ok {
+			c.Name = n
+		}
+		switch c.Type {
+		case pluginsdk.TypeSelect:
+			if opts, ok := c.Attributes["options"].([]string); ok {
+				if l := optionLabels(locale, c.Key, opts); l != nil {
+					c.Attributes["option_labels"] = l
+				}
+			}
+		case pluginsdk.TypeClimate:
+			if modes, ok := c.Attributes["modes"].([]string); ok {
+				if l := optionLabels(locale, "mode", modes); l != nil {
+					c.Attributes["mode_labels"] = l
+				}
+			}
 		}
 	}
 }

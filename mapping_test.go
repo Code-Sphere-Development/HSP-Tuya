@@ -226,7 +226,8 @@ func TestNumberAndSelectAttributes(t *testing.T) {
 func TestClimateAttributes(t *testing.T) {
 	v, _ := mapFixture(t, fxThermostat())
 	want := map[string]any{"modes": []string{"off", "auto", "manual", "holiday"}, "temperature_step": 0.5,
-		"min_temperature": 5.0, "max_temperature": 35.0}
+		"min_temperature": 5.0, "max_temperature": 35.0,
+		"mode_labels": map[string]string{"off": "Off", "auto": "Auto", "manual": "Manual", "holiday": "Holiday"}}
 	if got := v.get(t, "climate").cap.Attributes; !reflect.DeepEqual(got, want) {
 		t.Errorf("attributes = %v, want %v", got, want)
 	}

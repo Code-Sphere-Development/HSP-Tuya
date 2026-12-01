@@ -91,13 +91,21 @@ func signature(dev pluginsdk.Device) string {
 }
 
 // humanize turns a DP code into a readable name: "child_lock" becomes
-// "Child lock".
+// "Child lock"; a trailing number is set off ("usb1" becomes "Usb 1").
 func humanize(code string) string {
-	s := strings.TrimSpace(strings.ReplaceAll(code, "_", " "))
+	base, num := splitNumber(code)
+	if base == "" {
+		base = code
+	}
+	s := strings.TrimSpace(strings.ReplaceAll(base, "_", " "))
 	if s == "" {
 		return code
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	s = strings.ToUpper(s[:1]) + s[1:]
+	if num != "" {
+		s += " " + num
+	}
+	return s
 }
 
 // firstDP returns the first of codes the device has.
