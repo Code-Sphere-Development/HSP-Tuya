@@ -119,11 +119,11 @@ func TestMappingDeviceFields(t *testing.T) {
 	// a name-less device falls back to the product name, then the ID
 	e := entryOf(t, fxLight())
 	e.Name = ""
-	if dev, _ := buildDevice(e, nil, nil); dev.Name != "Color bulb" {
+	if dev, _ := buildDevice(e, nil, nil, ""); dev.Name != "Color bulb" {
 		t.Errorf("name = %q", dev.Name)
 	}
 	e.ProductName = ""
-	if dev, _ := buildDevice(e, nil, nil); dev.Name != "light1" {
+	if dev, _ := buildDevice(e, nil, nil, ""); dev.Name != "light1" {
 		t.Errorf("name = %q", dev.Name)
 	}
 }

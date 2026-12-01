@@ -26,6 +26,7 @@ type handler struct {
 	refresh    chan struct{}      // asks the loop to poll now
 	health     health
 	cycles     atomic.Int64 // polling rounds finished (for tests)
+	locale     string       // system language from Welcome ("" means German)
 
 	// Seams (zero values select the real ones).
 	baseURL   string        // instead of the region's address
@@ -36,6 +37,9 @@ type handler struct {
 func main() { pluginsdk.Run("tuya", &handler{}) }
 
 func (h *handler) Start(ctx context.Context, c *pluginsdk.Client, raw json.RawMessage) error {
+	h.mu.Lock()
+	h.locale = c.Locale()
+	h.mu.Unlock()
 	return h.start(ctx, c, raw)
 }
 
@@ -46,6 +50,7 @@ func (h *handler) start(ctx context.Context, out sink, raw json.RawMessage) erro
 	h.mu.Lock()
 	h.out, h.ctx = out, ctx
 	h.b = newBridge(out)
+	h.b.locale = h.locale
 	h.mu.Unlock()
 	cfg, err := parseConfig(raw)
 	if err != nil {

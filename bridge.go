@@ -74,6 +74,8 @@ type bridge struct {
 
 	now   func() time.Time
 	grace time.Duration // how long a command's values win over reads
+
+	locale string // system language for capability names ("" means German)
 }
 
 func newBridge(out sink) *bridge {
@@ -170,7 +172,7 @@ func (b *bridge) reconcile(ds *devState) {
 	if status == nil {
 		status = statusMap(ds.entry.Status)
 	}
-	ds.dev, ds.caps = buildDevice(ds.entry, ds.specs, status)
+	ds.dev, ds.caps = buildDevice(ds.entry, ds.specs, status, b.locale)
 	if sig := signature(ds.dev); sig != ds.sig {
 		if err := b.out.UpsertDevice(ds.dev); err != nil {
 			b.out.Logf("warn", "reporting device %s failed: %v", ds.dev.ExternalID, err)

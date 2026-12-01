@@ -29,8 +29,9 @@ type commandFunc func(name string, args map[string]any, st map[string]any) ([]dp
 
 // buildDevice assembles the device from its list entry, its specifications
 // (nil if they could not be read) and its current status (nil before the
-// first read). The map holds each capability's spec by external ID.
-func buildDevice(entry deviceEntry, specs *specSet, status map[string]any) (pluginsdk.Device, map[string]capSpec) {
+// first read). Capability names follow the locale; the device name comes
+// from the Tuya app and stays as it is. The map holds each capability's spec by external ID.
+func buildDevice(entry deviceEntry, specs *specSet, status map[string]any, locale string) (pluginsdk.Device, map[string]capSpec) {
 	category := entry.Category
 	if category == "" && specs != nil {
 		category = specs.Category
@@ -45,7 +46,7 @@ func buildDevice(entry deviceEntry, specs *specSet, status map[string]any) (plug
 		dev.Identifiers = []pluginsdk.Identifier{{Kind: "serial", Value: entry.UUID}}
 	}
 	caps := map[string]capSpec{}
-	for _, s := range specsFor(category, mergeDPs(specs, status)) {
+	for _, s := range specsFor(category, mergeDPs(specs, status), locale) {
 		s.cap.ExternalID = capID(entry.ID, s.cap.Key)
 		dev.Capabilities = append(dev.Capabilities, s.cap)
 		caps[s.cap.ExternalID] = s
@@ -56,7 +57,7 @@ func buildDevice(entry deviceEntry, specs *specSet, status map[string]any) (plug
 // specsFor lists the capabilities of a device with the given category and
 // DPs: the known groups first, then every DP left over in the generic way,
 // so no data point is lost.
-func specsFor(category string, dps map[string]*dpSpec) []capSpec {
+func specsFor(category string, dps map[string]*dpSpec, locale string) []capSpec {
 	used := map[string]bool{}
 	var specs []capSpec
 	for _, group := range []func(string, map[string]*dpSpec, map[string]bool) []capSpec{
@@ -64,6 +65,7 @@ func specsFor(category string, dps map[string]*dpSpec) []capSpec {
 	} {
 		specs = append(specs, group(category, dps, used)...)
 	}
+	localizeNames(specs, locale)
 	return uniqueKeys(specs)
 }
 

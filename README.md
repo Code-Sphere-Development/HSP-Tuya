@@ -20,6 +20,10 @@ Jede Funktion (Data Point, DP) eines Geräts wird abgebildet:
 Alle übrigen DPs werden generisch abgebildet: schreibbar Boolean als Schalter, Integer als Zahl (min/max/step/Einheit), Enum als
 Auswahl; nur lesbar als Binärsensor, Sensor oder Text-Sensor. Json-, Raw- und unbekannte DPs erscheinen als
 **Diagnose-Funktion** mit dem Rohwert (der Kern legt sie deaktiviert an). Ganzzahlen werden mit `scale` umgerechnet.
+Die Namen der Funktionen folgen der Systemsprache von HomeSphere (Deutsch oder Englisch, Standard Deutsch), z. B. `pump_reset` →
+„Pumpe zurücksetzen“; nummerierte Varianten bekommen eine Nummer („Schalter 2“, „USB 1“). Unbekannte DP-Codes behalten den
+lesbaren Namen aus dem Code. Gerätenamen kommen aus der Tuya-App und bleiben unverändert.
+
 Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „nicht verfügbar“.
 
 ## Installation

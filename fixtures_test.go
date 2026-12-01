@@ -185,6 +185,6 @@ func mapFixture(t testing.TB, fx fixture) (capView, map[string]any) {
 	t.Helper()
 	e := entryOf(t, fx)
 	status := statusMap(e.Status)
-	dev, caps := buildDevice(e, specsOf(t, fx), status)
+	dev, caps := buildDevice(e, specsOf(t, fx), status, "en")
 	return capView{dev: dev, caps: caps, id: e.ID}, status
 }
