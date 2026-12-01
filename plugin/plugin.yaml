@@ -1,6 +1,6 @@
 id: tuya
 name: {de: Tuya, en: Tuya}
-version: 0.1.0
+version: 0.1.1
 protocol: 1
 executable: plugin-tuya   # built by `make build` (go build .)
 config_schema: schema.json

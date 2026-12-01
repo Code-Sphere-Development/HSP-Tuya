@@ -26,7 +26,7 @@ Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „ni
 
 In HomeSphere unter **Verwaltung → Erweiterungen → Plugins → Von GitHub installieren** die Repo-URL
 `https://github.com/Code-Sphere-Development/HSP-Tuya` eintragen. HomeSphere lädt das Paket des neuesten Releases für die
-eigene Plattform (linux/amd64 oder linux/arm64), installiert es deaktiviert und sucht danach alle 6 Stunden nach neuen
+eigene Plattform (linux/amd64, linux/arm64 oder darwin/arm64 für die Entwicklung auf dem Mac), installiert es deaktiviert und sucht danach alle 6 Stunden nach neuen
 Releases; aktualisiert wird auf Klick. Die Pakete sind nicht signiert: nur aus diesem Repo installieren.
 
 Von Hand: das passende Archiv `tuya-<version>-linux-<arch>.tar.gz` aus den Releases in ein eigenes Verzeichnis `tuya/`

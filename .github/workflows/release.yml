@@ -51,7 +51,7 @@ jobs:
           cd HSP-Tuya
           go vet ./...
           go test ./...
-          make package SMARTHOME="$RUNNER_TEMP/smarthome"
+          make package SMARTHOME="$RUNNER_TEMP/smarthome" PLATFORMS="linux/amd64 linux/arm64 darwin/arm64"
           ls -l dist
       - name: Release anlegen
         working-directory: HSP-Tuya
