@@ -27,13 +27,14 @@ const (
 
 // Result codes of the OpenAPI the client reacts to.
 const (
-	codeTokenExpired = 1010
-	codeTokenInvalid = 1011
-	codeTokenMissing = 1012
-	codeTokenError   = 1400
-	codeRateLimit    = 1199
-	codeRateLimitAlt = 1110
-	codeBadCommand   = 2008 // command or value not supported by the device
+	codeTokenExpired  = 1010
+	codeTokenInvalid  = 1011
+	codeTokenMissing  = 1012
+	codeTokenError    = 1400
+	codeRateLimit     = 1199
+	codeRateLimitAlt  = 1110
+	codeBadCommand    = 2008 // command or value not supported by the device
+	codeDeviceOffline = 2009
 )
 
 // apiError is an error result of the API ({"success": false, "code": ...}).
@@ -51,6 +52,11 @@ func (e *apiError) Error() string {
 
 // rateLimited says the cloud asks to slow down.
 func (e *apiError) rateLimited() bool { return e.Code == codeRateLimit || e.Code == codeRateLimitAlt }
+
+// notSubscribed says the cloud project lacks a service (or its subscription ran out).
+func (e *apiError) notSubscribed() bool {
+	return e.Code >= 28841001 && e.Code <= 28841106
+}
 
 // retryWithNewToken says that a fresh token may fix the call.
 func (e *apiError) retryWithNewToken() bool {
@@ -78,6 +84,8 @@ func plainError(code int) string {
 		return "too many requests (polling pauses for one round)"
 	case code >= 28841001 && code <= 28841004:
 		return "cloud subscription missing or expired (renew it in the Tuya account)"
+	case code == 2009:
+		return "device is offline"
 	case code >= 28841101 && code <= 28841106:
 		return "API not subscribed (subscribe it in the cloud project)"
 	}

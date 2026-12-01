@@ -27,7 +27,7 @@ func normalizeLocale(locale string) string {
 var nameDE = map[string]string{
 	// grouped capabilities and switches
 	"light": "Licht", "cover": "Rollo", "climate": "Thermostat",
-	"switch": "Schalter", "switch_led": "Licht", "switch_usb": "USB",
+	"camera": "Kamera", "switch": "Schalter", "switch_led": "Licht", "switch_usb": "USB",
 	// measurements and sensors
 	"cur_power": "Leistung", "cur_voltage": "Spannung", "cur_current": "Strom", "add_ele": "Energie",
 	"va_temperature": "Temperatur", "temp_current": "Temperatur",
@@ -63,7 +63,7 @@ var nameDE = map[string]string{
 
 var nameEN = map[string]string{
 	"light": "Light", "cover": "Cover", "climate": "Thermostat",
-	"switch": "Switch", "switch_led": "Light", "switch_usb": "USB",
+	"camera": "Camera", "switch": "Switch", "switch_led": "Light", "switch_usb": "USB",
 	"cur_power": "Power", "cur_voltage": "Voltage", "cur_current": "Current", "add_ele": "Energy",
 	"va_temperature": "Temperature", "temp_current": "Temperature",
 	"va_humidity": "Humidity", "humidity_value": "Humidity",

@@ -58,10 +58,25 @@ werden.** Danach melden die Abfragen die Fehlercodes 28841001–28841004 („Clo
 Status an und versucht es beim nächsten Intervall erneut. Weitere Klartext-Fehler: 1004 (Signatur), 1005 (Client-ID), 1106
 (Gerät/Konto nicht verknüpft), 1114 (IP nicht freigegeben), 1199/1110 (zu viele Anfragen: eine Runde Pause).
 
+## Kamera
+
+Tuya-Kameras (Kategorie `sp`, z. B. LSC Smart Connect) erhalten die Funktion „Kamera“; HomeSphere zeigt damit das Live-Bild.
+Das Plugin fordert dafür bei Tuya eine zeitlich begrenzte Stream-URL an (`POST /v1.0/devices/{id}/stream/actions/allocate`,
+zuerst RTSP, bei Fehler HLS) und reicht sie an den Kern weiter. Die URL wird nie geloggt.
+
+- **Voraussetzung:** Im Cloud-Projekt muss der Dienst „IoT Video Live Stream“ abonniert sein (Cloud > Cloud Services). Ohne
+  Abo meldet das Plugin „not_subscribed“ mit einem Klartext-Hinweis. Wie die übrigen Dienste kann auch dieses Abo ablaufen.
+- **Grenzen:** Der Stream läuft über die Tuya-Cloud, nicht lokal: spürbare Latenz (bei HLS mehrere Sekunden), ohne Internet
+  kein Bild. Die URL ist nur kurz gültig; das Plugin meldet sie nach 5 Minuten als abgelaufen, der Kern holt dann bei Bedarf
+  eine neue. Der Kern nimmt für RTSP nur `rtsp://` an, bei `rtsps://` bleibt nur HLS (nur `https://`).
+- **Nicht unterstützt:** Kameras, die nur per P2P arbeiten (z. B. Petlibro), liefern über diese API keine URL.
+- Der genaue Aufbau von Anfrage und Antwort ist nur teilweise aus Tuyas Dokumentation belegt (Pfad ja, Antwortfeld `url` und
+  Fehlercodes angenommen); Anpassung in `allocateStream` (`api.go`).
+
 ## Grenzen (v0.1)
 
 - Nur Cloud, kein LAN-Protokoll; ohne Internet keine Werte und keine Steuerung.
-- Keine Kameras, keine Szenen/Automationen der Tuya-App.
+- Keine Szenen/Automationen der Tuya-App; Kameras nur als Live-Bild (siehe „Kamera“).
 - Die Abbildung folgt den Standard-DP-Codes; Geräte mit herstellerspezifischen Codes erscheinen über die generische Abbildung.
 - Die Position von Rollläden wird unverändert übernommen (0–100); bei Geräten mit umgekehrter Richtung ist sie gespiegelt.
 - Der `local_key` der Geräte wird nie gespeichert, geloggt oder gemeldet.

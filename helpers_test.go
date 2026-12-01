@@ -56,6 +56,7 @@ type fakeAPI struct {
 	specs    map[string]any    // device id -> result of /specifications
 	codes    map[string]int    // "METHOD path" -> forced error code (business calls)
 	once     map[string]int    // "METHOD path" -> forced error code for the next call only
+	streams  map[string]string // stream type -> URL the allocate call returns
 	cmdFail  map[string]string // device id -> code of the DP whose command is rejected with 2008
 }
 
@@ -186,6 +187,17 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 		fail(1106, "permission deny")
+	case r.Method == http.MethodPost && len(segs) == 6 && segs[1] == "devices" && segs[3] == "stream" && segs[5] == "allocate":
+		if f.device(segs[2]) == nil {
+			fail(1106, "permission deny")
+			return
+		}
+		typ, _ := body["type"].(string)
+		if u, ok := f.streams[typ]; ok {
+			reply(map[string]any{"url": u})
+			return
+		}
+		fail(2008, "type not supported")
 	case r.Method == http.MethodPost && len(segs) == 4 && segs[1] == "devices" && segs[3] == "commands":
 		d := f.device(segs[2])
 		cmds, _ := body["commands"].([]any)

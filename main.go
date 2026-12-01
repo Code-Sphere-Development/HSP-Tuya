@@ -7,6 +7,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"strings"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -146,6 +147,69 @@ func (h *handler) Command(ctx context.Context, extCapID, name string, args map[s
 	h.b.commanded(t.id, epoch, cmds)
 	h.reread(ctx, cl, t.id, epoch)
 	return nil
+}
+
+// Stream allocates a live stream URL of a camera: RTSP first, HLS if that
+// fails. The URL is never logged; the error texts do not contain it. The
+// URL is valid for a while (documentation unknown), so the source is
+// declared expired after streamLifetime and the core asks again.
+func (h *handler) Stream(ctx context.Context, extCapID string) (pluginsdk.StreamSource, error) {
+	h.mu.Lock()
+	cl := h.cl
+	h.mu.Unlock()
+	if cl == nil {
+		return pluginsdk.StreamSource{}, pluginsdk.ErrUnavailable
+	}
+	t, ok := h.b.lookup(extCapID)
+	if !ok || t.spec.cap.Type != pluginsdk.TypeCamera {
+		return pluginsdk.StreamSource{}, pluginsdk.Errorf("unknown_capability", "unknown camera %q", extCapID)
+	}
+	if !t.online {
+		return pluginsdk.StreamSource{}, pluginsdk.ErrUnavailable
+	}
+	var lastErr error
+	for _, st := range []struct{ typ, kind string }{{streamTypeRTSP, pluginsdk.StreamRTSP}, {streamTypeHLS, pluginsdk.StreamHLS}} {
+		u, err := cl.allocateStream(ctx, t.id, st.typ)
+		if err == nil {
+			return pluginsdk.StreamSource{URL: u, Kind: st.kind, ExpiresAt: time.Now().Add(streamLifetime)}, nil
+		}
+		lastErr = err
+		if ctx.Err() != nil || !streamFallbackOK(err) {
+			break
+		}
+	}
+	return pluginsdk.StreamSource{}, streamError(lastErr)
+}
+
+// streamLifetime is how long an allocated URL counts as valid (conservative).
+const streamLifetime = 5 * time.Minute
+
+// streamFallbackOK says whether another stream type may work after err:
+// not if the service is missing or the device cannot be reached.
+func streamFallbackOK(err error) bool {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		return !ae.notSubscribed() && ae.Code != codeDeviceOffline
+	}
+	return true
+}
+
+// streamError gives the core a code and a plain text for a failed allocation.
+func streamError(err error) error {
+	var ae *apiError
+	if errors.As(err, &ae) {
+		switch {
+		case ae.notSubscribed():
+			return pluginsdk.Errorf("not_subscribed", "subscribe \"IoT Video Live Stream\" in the Tuya cloud project to watch cameras")
+		case ae.Code == codeDeviceOffline:
+			return pluginsdk.ErrUnavailable
+		}
+		return pluginsdk.Errorf("api_error", "%v", err)
+	}
+	if errors.Is(err, errStreamShape) || strings.Contains(err.Error(), "unexpected URL scheme") {
+		return pluginsdk.Errorf("plugin_error", "%v", err)
+	}
+	return pluginsdk.Errorf("unavailable", "%v", err)
 }
 
 // commandError gives the core a code for a failed API call.

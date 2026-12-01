@@ -61,7 +61,7 @@ func specsFor(category string, dps map[string]*dpSpec, locale string) []capSpec 
 	used := map[string]bool{}
 	var specs []capSpec
 	for _, group := range []func(string, map[string]*dpSpec, map[string]bool) []capSpec{
-		lightSpecs, climateSpecs, coverSpecs, switchSpecs, knownSensorSpecs, genericSpecs,
+		cameraSpecs, lightSpecs, climateSpecs, coverSpecs, switchSpecs, knownSensorSpecs, genericSpecs,
 	} {
 		specs = append(specs, group(category, dps, used)...)
 	}
@@ -661,4 +661,23 @@ func selectCapability(d *dpSpec) capSpec {
 			return map[string]any{}
 		},
 	}
+}
+
+// --- camera ----------------------------------------------------------------
+
+// cameraCategories are the Tuya categories of IP cameras ("sp": smart
+// camera).
+var cameraCategories = map[string]bool{"sp": true}
+
+// cameraSpecs gives a camera the "camera" function for live view (see
+// Stream). It has no state of its own and no commands; the camera's DPs
+// stay with the other groups.
+func cameraSpecs(category string, _ map[string]*dpSpec, _ map[string]bool) []capSpec {
+	if !cameraCategories[category] {
+		return nil
+	}
+	return []capSpec{{
+		cap:   pluginsdk.Capability{Key: "camera", Name: "Camera", Type: pluginsdk.TypeCamera},
+		state: func(map[string]any) map[string]any { return map[string]any{} },
+	}}
 }

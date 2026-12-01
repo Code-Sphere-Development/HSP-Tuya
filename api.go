@@ -199,3 +199,46 @@ func (c *client) sendCommands(ctx context.Context, id string, cmds []dpCommand) 
 	_, err = c.call(ctx, http.MethodPost, path, nil, map[string]any{"commands": cmds})
 	return err
 }
+
+// Stream types of the IPC stream API and the URL scheme each must come
+// back with. The core takes rtsp:// (not rtsps://) for kind rtsp and
+// http(s):// for hls; the plugin accepts only https for hls.
+const (
+	streamTypeRTSP = "rtsp"
+	streamTypeHLS  = "hls"
+)
+
+var errStreamShape = errors.New("tuya stream answer has an unexpected shape")
+
+// allocateStream asks for a time-limited live stream URL of a camera
+// (IoT Video Live Stream service). The URL is a bearer-like secret: it is
+// returned to the caller only, never put into an error or a log line. It
+// is accepted only if its scheme fits the type.
+//
+// UNVERIFIED: the path is in Tuya's API list; body and answer ({"url": ...})
+// follow the usual shape and are adjustable here.
+func (c *client) allocateStream(ctx context.Context, id, streamType string) (string, error) {
+	path, err := devicePath(id, "/stream/actions/allocate")
+	if err != nil {
+		return "", err
+	}
+	data, err := c.call(ctx, http.MethodPost, path, nil, map[string]any{"type": streamType})
+	if err != nil {
+		return "", err
+	}
+	var res struct {
+		URL string `json:"url"`
+	}
+	if json.Unmarshal(data, &res) != nil || res.URL == "" {
+		return "", errStreamShape
+	}
+	u, err := url.Parse(res.URL)
+	if err != nil || u.Host == "" {
+		return "", errStreamShape
+	}
+	want := map[string]string{streamTypeRTSP: "rtsp", streamTypeHLS: "https"}[streamType]
+	if want == "" || strings.ToLower(u.Scheme) != want {
+		return "", errors.New("tuya stream answer has an unexpected URL scheme")
+	}
+	return res.URL, nil
+}
