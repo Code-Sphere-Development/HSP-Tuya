@@ -5,6 +5,7 @@ import (
 	"os"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"testing"
 
 	"go.yaml.in/yaml/v3"
@@ -59,7 +60,7 @@ func TestManifestAdminOnly(t *testing.T) {
 	if err := yaml.Unmarshal(raw, &m); err != nil {
 		t.Fatal(err)
 	}
-	if m.ID != "tuya" || m.Name["de"] != "Tuya" || m.Name["en"] != "Tuya" || m.Version != "0.1.0" || m.Protocol != 1 ||
+	if m.ID != "tuya" || m.Name["de"] != "Tuya" || m.Name["en"] != "Tuya" || !semverRe.MatchString(m.Version) || m.Protocol != 1 ||
 		m.Executable != "plugin-tuya" || m.ConfigSchema != "schema.json" || m.Translations != "i18n" || m.Builtin || len(m.Needs) != 0 {
 		t.Errorf("manifest = %+v", m)
 	}
@@ -149,3 +150,6 @@ func TestTextsComplete(t *testing.T) {
 		}
 	}
 }
+
+// semverRe is the version form the Makefile and the release workflow accept.
+var semverRe = regexp.MustCompile(`^[0-9]+\.[0-9]+\.[0-9]+([-+][0-9A-Za-z.-]+)?$`)
