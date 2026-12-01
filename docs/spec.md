@@ -4,8 +4,7 @@ HomeSphere-Plugin (Go, `pluginsdk`) für Tuya-/Smart-Life-Geräte über die
 **Tuya-Cloud-OpenAPI** (Tuya IoT Development Platform, Cloud-Projekt mit
 Access ID / Access Secret, mit dem Smart-Life-Konto des Nutzers verknüpft).
 Lokale Steuerung (LAN-Protokoll) ist ausdrücklich nicht Teil von v0.1.
-Vorbild für Aufbau, Makefile, Tests und Manifest ist `HSP-Philips-Hue`
-(`/Users/colilg/PhpstormProjects/HSP-Philips-Hue`).
+Vorbild für Aufbau, Makefile, Tests und Manifest ist `HSP-Philips-Hue`.
 
 ## Ziele und Grenzen
 
