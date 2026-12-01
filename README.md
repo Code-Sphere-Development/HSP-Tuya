@@ -22,6 +22,16 @@ Auswahl; nur lesbar als Binärsensor, Sensor oder Text-Sensor. Json-, Raw- und u
 **Diagnose-Funktion** mit dem Rohwert (der Kern legt sie deaktiviert an). Ganzzahlen werden mit `scale` umgerechnet.
 Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „nicht verfügbar“.
 
+## Installation
+
+In HomeSphere unter **Verwaltung → Erweiterungen → Plugins → Von GitHub installieren** die Repo-URL
+`https://github.com/Code-Sphere-Development/HSP-Tuya` eintragen. HomeSphere lädt das Paket des neuesten Releases für die
+eigene Plattform (linux/amd64 oder linux/arm64), installiert es deaktiviert und sucht danach alle 6 Stunden nach neuen
+Releases; aktualisiert wird auf Klick. Die Pakete sind nicht signiert: nur aus diesem Repo installieren.
+
+Von Hand: das passende Archiv `tuya-<version>-linux-<arch>.tar.gz` aus den Releases in ein eigenes Verzeichnis `tuya/`
+entpacken und dem Kern mit `--plugin-dir` geben (siehe Betriebsdoku von HomeSphere).
+
 ## Einrichtung
 
 1. Auf [iot.tuya.com](https://iot.tuya.com) ein **Cloud-Projekt** anlegen (Rechenzentrum passend zur Region des App-Kontos wählen)
@@ -70,6 +80,14 @@ Signatur jeder Anfrage.
 Aufbau: `sign.go` (Signatur), `client.go` (Token, Aufrufe, Fehlercodes), `api.go` (Endpunkte, ID-Prüfung), `dp.go`
 (Spezifikationen, Skalierung), `mapping.go` (Funktionen), `commands.go` (Befehle auf DP-Befehle), `bridge.go` (Geräte und
 Zustände melden), `poll.go` (Abfrageschleife), `main.go` (Handler), `actions.go`, `config.go`.
+
+## Release erstellen
+
+1. Version in `plugin/plugin.yaml` erhöhen (SemVer), committen und pushen.
+2. Tag `v<version>` setzen und pushen: `git tag v0.1.1 && git push origin v0.1.1`.
+3. Der Workflow `.github/workflows/release.yml` testet, baut die Pakete für linux/amd64 und linux/arm64 und hängt sie an
+   das Release. Er braucht das Repo-Secret `HOMESPHERE_READ_TOKEN`: ein Fine-grained Token mit `Contents: read` nur auf
+   `Code-Sphere-Development/HomeSphere` (für das SDK).
 
 ## Make-Targets
 
