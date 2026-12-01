@@ -2,6 +2,7 @@ package main
 
 import (
 	"context"
+	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 	"testing"
 	"time"
 )
@@ -197,6 +198,15 @@ func TestEnumLabels(t *testing.T) {
 
 // TestSelectOptionLabelsReachTheCore: the select capability carries the
 // raw options and the labels of those that have one.
+func TestTextSensorEnumGetsValueLabels(t *testing.T) {
+	dps := map[string]*dpSpec{"work_state": {Code: "work_state", Type: "enum", Range: []string{"opening", "weird"}}}
+	specs := specsFor("", dps, "de")
+	l, _ := specs[0].cap.Attributes["value_labels"].(map[string]string)
+	if specs[0].cap.Type != pluginsdk.TypeSensor || l["opening"] != "Öffnet" || len(l) != 1 {
+		t.Errorf("text sensor: %+v", specs[0].cap)
+	}
+}
+
 func TestSelectOptionLabelsReachTheCore(t *testing.T) {
 	dps := map[string]*dpSpec{
 		"relay_status": {Code: "relay_status", Type: "enum", Writable: true, Range: []string{"power_on", "power_off", "last"}},
@@ -207,7 +217,7 @@ func TestSelectOptionLabelsReachTheCore(t *testing.T) {
 		specs := specsFor("", dps, locale)
 		got := map[string]map[string]string{}
 		for _, s := range specs {
-			l, _ := s.cap.Attributes["option_labels"].(map[string]string)
+			l, _ := s.cap.Attributes["value_labels"].(map[string]string)
 			got[s.cap.Key] = l
 			if opts, _ := s.cap.Attributes["options"].([]string); len(opts) == 0 {
 				t.Errorf("%s lost its options", s.cap.Key)

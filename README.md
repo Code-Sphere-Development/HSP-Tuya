@@ -29,7 +29,7 @@ Einrichtung sinnvolle Namen haben. Nummerierte Varianten bekommen bei jedem beka
 
 Auch die Optionen von Auswahl-Funktionen und Thermostat-Modi werden übersetzt (`names_enum.go`, z. B. `relay_status`:
 `power_on`/`power_off`/`last` → „An“/„Aus“/„Letzter Zustand“). Die Attribute der Funktion behalten die Rohwerte in `options`
-bzw. `modes` (für Befehle) und tragen die Bezeichnungen zusätzlich in `option_labels` bzw. `mode_labels` (Wert → Bezeichnung);
+bzw. `modes` (für Befehle) und tragen die Bezeichnungen zusätzlich in `value_labels` (auch bei lesbaren Enum-Sensoren) bzw. `mode_labels` (Wert → Bezeichnung);
 unbekannte Werte erscheinen nur mit ihrem Rohwert. Gerätenamen kommen aus der Tuya-App und bleiben unverändert.
 
 Ist ein Gerät offline oder der Abruf schlägt fehl, sind seine Funktionen „nicht verfügbar“.

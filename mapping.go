@@ -21,6 +21,9 @@ type capSpec struct {
 	// command turns a core command into DP commands; nil for capabilities
 	// without commands.
 	command commandFunc
+	// values are the enum values of a select or text sensor, for which the
+	// plugin sends display labels ("value_labels").
+	values []string
 }
 
 // commandFunc translates a core command (name and arguments) into DP
@@ -597,7 +600,8 @@ func numericSensor(d *dpSpec, name, unit, hint string, diag bool) capSpec {
 // is its JSON form.
 func textSensor(d *dpSpec, diag bool) capSpec {
 	return capSpec{
-		cap: pluginsdk.Capability{Key: d.Code, Name: humanize(d.Code), Type: pluginsdk.TypeSensor, Diagnostic: diag},
+		cap:    pluginsdk.Capability{Key: d.Code, Name: humanize(d.Code), Type: pluginsdk.TypeSensor, Diagnostic: diag},
+		values: enumValues(d),
 		state: func(st map[string]any) map[string]any {
 			v, ok := st[d.Code]
 			if !ok || v == nil {
@@ -662,6 +666,7 @@ func selectCapability(d *dpSpec) capSpec {
 		cap: pluginsdk.Capability{Key: d.Code, Name: humanize(d.Code), Type: pluginsdk.TypeSelect, ConfirmsState: true,
 			Attributes: map[string]any{"options": append([]string(nil), d.Range...)}},
 		command: selectCommand(d),
+		values:  append([]string(nil), d.Range...),
 		state: func(st map[string]any) map[string]any {
 			if s, ok := statusStr(st, d.Code); ok {
 				return map[string]any{"option": s}
@@ -688,4 +693,12 @@ func cameraSpecs(category string, _ map[string]*dpSpec, _ map[string]bool) []cap
 		cap:   pluginsdk.Capability{Key: "camera", Name: "Camera", Type: pluginsdk.TypeCamera},
 		state: func(map[string]any) map[string]any { return map[string]any{} },
 	}}
+}
+
+// enumValues are the allowed values of an enum DP, nil for other types.
+func enumValues(d *dpSpec) []string {
+	if d.Type != "enum" {
+		return nil
+	}
+	return append([]string(nil), d.Range...)
 }

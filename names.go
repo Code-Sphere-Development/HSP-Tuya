@@ -135,7 +135,7 @@ func capName(locale, key string) (string, bool) {
 
 // localizeNames gives the capabilities their name in the locale where the
 // code is known, and the options of selects and thermostat modes their
-// labels ("option_labels", "mode_labels": value to label; options without a
+// labels ("value_labels", "mode_labels": value to label; options without a
 // label are left out and show their raw value). It runs before the keys
 // are made unique, while a key is still the DP code.
 func localizeNames(specs []capSpec, locale string) {
@@ -144,13 +144,13 @@ func localizeNames(specs []capSpec, locale string) {
 		if n, ok := capName(locale, c.Key); ok {
 			c.Name = n
 		}
-		switch c.Type {
-		case pluginsdk.TypeSelect:
-			if opts, ok := c.Attributes["options"].([]string); ok {
-				if l := optionLabels(locale, c.Key, opts); l != nil {
-					c.Attributes["option_labels"] = l
-				}
+		if l := optionLabels(locale, c.Key, specs[i].values); l != nil {
+			if c.Attributes == nil {
+				c.Attributes = map[string]any{}
 			}
+			c.Attributes["value_labels"] = l
+		}
+		switch c.Type {
 		case pluginsdk.TypeClimate:
 			if modes, ok := c.Attributes["modes"].([]string); ok {
 				if l := optionLabels(locale, "mode", modes); l != nil {
