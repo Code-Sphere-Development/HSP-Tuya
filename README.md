@@ -71,8 +71,12 @@ Entwickeln gegen den lokalen Kern-Checkout wird dessen SDK über ein (gitignorie
 go 1.27
 
 use .
-use <Pfad zum HomeSphere-Checkout>/sdk/go
+
+replace github.com/Code-Sphere-Development/HomeSphere/sdk/go => <Pfad zum HomeSphere-Checkout>/sdk/go
 ```
+
+(`replace` statt `use`: Mit `use` löst Go die in `go.mod` gepinnte SDK-Version trotzdem über den privaten Modulpfad auf und
+scheitert ohne Zugriff darauf.)
 
 Die Tests sprechen nie die echte Cloud an: ein `httptest`-Server bildet die API nach (`helpers_test.go`) und prüft dabei die
 Signatur jeder Anfrage.

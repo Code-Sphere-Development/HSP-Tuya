@@ -44,7 +44,9 @@ jobs:
           fi
       - name: Testen und paketieren
         run: |
-          printf 'go 1.27\n\nuse .\nuse ../HomeSphere/sdk/go\n' > HSP-Tuya/go.work
+          # replace, not use: with "use" Go still resolves the pinned SDK
+          # version from the (private) module path and fails without access.
+          printf 'go 1.27\n\nuse .\n\nreplace github.com/Code-Sphere-Development/HomeSphere/sdk/go => ../HomeSphere/sdk/go\n' > HSP-Tuya/go.work
           (cd HomeSphere && CGO_ENABLED=0 go build -o "$RUNNER_TEMP/smarthome" ./cmd/smarthome)
           cd HSP-Tuya
           go vet ./...
