@@ -435,7 +435,8 @@ func TestDeviceListIsPaged(t *testing.T) {
 }
 
 // TestDeviceListStopsOnARepeatedKey: a cloud answer that keeps saying
-// has_more with the same key must not page forever.
+// has_more with the same key must not page forever, and the partial list
+// must not count as the whole list (it would remove devices).
 func TestDeviceListStopsOnARepeatedKey(t *testing.T) {
 	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		if strings.HasPrefix(r.URL.Path, "/v1.0/token") {
@@ -446,8 +447,20 @@ func TestDeviceListStopsOnARepeatedKey(t *testing.T) {
 	}))
 	defer srv.Close()
 	cl := newClient(srv.URL, testClientID, testSecret)
-	list, err := cl.devices(context.Background())
-	if err != nil || len(list) != 2 {
-		t.Fatalf("list %d, err %v (want 2 entries after the repeated key)", len(list), err)
+	if list, err := cl.devices(context.Background()); err == nil {
+		t.Fatalf("list %d without error, want an error for a repeated key", len(list))
+	}
+}
+
+// TestDeviceListRejectsAnOversizedPage: a page larger than requested is an
+// error, so the list stays bounded.
+func TestDeviceListRejectsAnOversizedPage(t *testing.T) {
+	f := newFakeAPI(t)
+	for i := range devicePageSize + 1 {
+		f.devs = append(f.devs, map[string]any{"id": fmt.Sprintf("dev%d", i)})
+	}
+	f.pageSize = devicePageSize + 1
+	if _, err := f.newClient().devices(context.Background()); err == nil {
+		t.Fatal("oversized page accepted")
 	}
 }

@@ -116,10 +116,17 @@ func (c *client) devices(ctx context.Context) ([]deviceEntry, error) {
 		if err := json.Unmarshal(data, &res); err != nil {
 			return nil, errors.New("tuya device list has an unexpected shape")
 		}
+		if len(res.Devices) > devicePageSize {
+			return nil, errors.New("tuya device list page is larger than requested")
+		}
 		all = append(all, res.Devices...)
-		// A missing or repeated key would page forever.
-		if !res.HasMore || res.LastRowKey == "" || res.LastRowKey == lastKey {
+		if !res.HasMore {
 			return safeDevices(all, nil)
+		}
+		// An incomplete list must not count as the whole list (devices
+		// missing from it are removed), and a repeated key would page forever.
+		if res.LastRowKey == "" || res.LastRowKey == lastKey {
+			return nil, errors.New("tuya device list paging does not advance")
 		}
 		lastKey = res.LastRowKey
 	}
