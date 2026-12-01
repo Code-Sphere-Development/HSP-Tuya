@@ -3,6 +3,7 @@ package main
 import (
 	"context"
 	"errors"
+	"fmt"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -406,5 +407,47 @@ func TestLifetimeIsClamped(t *testing.T) {
 	}
 	if g, r := f.tokenCounts(); g != 1 || r != 0 {
 		t.Errorf("grants %d, renewals %d, want 1 and 0", g, r)
+	}
+}
+
+// TestDeviceListIsPaged: the list of the linked app accounts comes page by
+// page; all pages are read, with last_row_key from the previous answer.
+func TestDeviceListIsPaged(t *testing.T) {
+	f := newFakeAPI(t)
+	for i := range 5 {
+		f.devs = append(f.devs, map[string]any{"id": fmt.Sprintf("dev%d", i), "name": "d", "online": true})
+	}
+	f.pageSize = 2
+	list, err := f.newClient().devices(context.Background())
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(list) != 5 || list[0].ID != "dev0" || list[4].ID != "dev4" {
+		t.Fatalf("list %+v", list)
+	}
+	calls := f.callsTo("GET /v1.0/iot-01/associated-users/devices")
+	if len(calls) != 3 {
+		t.Fatalf("%d pages read, want 3", len(calls))
+	}
+	if !strings.Contains(calls[1].Query, "last_row_key=2") || !strings.Contains(calls[2].Query, "last_row_key=4") {
+		t.Errorf("queries %q, %q", calls[1].Query, calls[2].Query)
+	}
+}
+
+// TestDeviceListStopsOnARepeatedKey: a cloud answer that keeps saying
+// has_more with the same key must not page forever.
+func TestDeviceListStopsOnARepeatedKey(t *testing.T) {
+	srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if strings.HasPrefix(r.URL.Path, "/v1.0/token") {
+			fmt.Fprint(w, `{"success":true,"result":{"access_token":"a","refresh_token":"r","expire_time":7200,"uid":"u"}}`)
+			return
+		}
+		fmt.Fprint(w, `{"success":true,"result":{"devices":[{"id":"d1"}],"has_more":true,"last_row_key":"k"}}`)
+	}))
+	defer srv.Close()
+	cl := newClient(srv.URL, testClientID, testSecret)
+	list, err := cl.devices(context.Background())
+	if err != nil || len(list) != 2 {
+		t.Fatalf("list %d, err %v (want 2 entries after the repeated key)", len(list), err)
 	}
 }

@@ -6,6 +6,7 @@ import (
 	"errors"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 )
 
@@ -84,20 +85,45 @@ func devicePath(id, tail string) (string, error) {
 	return "/v1.0/devices/" + url.PathEscape(id) + tail, nil
 }
 
-// devices lists the devices linked to the cloud project's user.
+// devicePageSize and maxDevicePages bound the device list: 100 per page,
+// at most 50 pages (5000 devices) per round.
+const (
+	devicePageSize = 100
+	maxDevicePages = 50
+)
+
+// devices lists the devices of all app accounts linked to the cloud project
+// (Devices -> Link App Account), page by page. The uid in the token of the
+// simple mode is the developer account, not the app account: its
+// /v1.0/users/{uid}/devices answers 1106.
 func (c *client) devices(ctx context.Context) ([]deviceEntry, error) {
-	tok, err := c.ensureToken(ctx)
-	if err != nil {
-		return nil, err
+	var all []deviceEntry
+	lastKey := ""
+	for page := 0; page < maxDevicePages; page++ {
+		q := url.Values{"size": {strconv.Itoa(devicePageSize)}}
+		if lastKey != "" {
+			q.Set("last_row_key", lastKey)
+		}
+		data, err := c.call(ctx, http.MethodGet, "/v1.0/iot-01/associated-users/devices", q, nil)
+		if err != nil {
+			return nil, err
+		}
+		var res struct {
+			Devices    []deviceEntry `json:"devices"`
+			HasMore    bool          `json:"has_more"`
+			LastRowKey string        `json:"last_row_key"`
+		}
+		if err := json.Unmarshal(data, &res); err != nil {
+			return nil, errors.New("tuya device list has an unexpected shape")
+		}
+		all = append(all, res.Devices...)
+		// A missing or repeated key would page forever.
+		if !res.HasMore || res.LastRowKey == "" || res.LastRowKey == lastKey {
+			return safeDevices(all, nil)
+		}
+		lastKey = res.LastRowKey
 	}
-	if !validID.MatchString(tok.uid) {
-		return nil, errors.New("tuya token answer has no user ID")
-	}
-	data, err := c.call(ctx, http.MethodGet, "/v1.0/users/"+url.PathEscape(tok.uid)+"/devices", nil, nil)
-	if err != nil {
-		return nil, err
-	}
-	return safeDevices(decodeDevices(data))
+	return nil, errors.New("tuya device list has too many pages")
 }
 
 // specifications reads the DPs of one device.

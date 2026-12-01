@@ -14,7 +14,7 @@ import (
 )
 
 const (
-	routeList   = "GET /v1.0/users/" + testUID + "/devices"
+	routeList   = "GET /v1.0/iot-01/associated-users/devices"
 	routeBatch  = "GET /v1.0/devices"
 	routeSpecs  = "GET /v1.0/devices/light1/specifications"
 	routeLight  = "POST /v1.0/devices/light1/commands"

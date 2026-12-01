@@ -51,11 +51,12 @@ type fakeAPI struct {
 	ignore  bool            // commands succeed but change nothing (a lagging cloud)
 	gate    atomic.Pointer[commandGate]
 
-	devs    []map[string]any  // device list entries (id, online, status ...)
-	specs   map[string]any    // device id -> result of /specifications
-	codes   map[string]int    // "METHOD path" -> forced error code (business calls)
-	once    map[string]int    // "METHOD path" -> forced error code for the next call only
-	cmdFail map[string]string // device id -> code of the DP whose command is rejected with 2008
+	devs     []map[string]any  // device list entries (id, online, status ...)
+	pageSize int               // device list page size (0: as requested)
+	specs    map[string]any    // device id -> result of /specifications
+	codes    map[string]int    // "METHOD path" -> forced error code (business calls)
+	once     map[string]int    // "METHOD path" -> forced error code for the next call only
+	cmdFail  map[string]string // device id -> code of the DP whose command is rejected with 2008
 }
 
 func newFakeAPI(t *testing.T) *fakeAPI {
@@ -148,8 +149,23 @@ func (f *fakeAPI) serve(w http.ResponseWriter, r *http.Request) {
 	}
 	segs := strings.Split(strings.Trim(r.URL.Path, "/"), "/") // v1.0 devices {id} status
 	switch {
-	case route == "GET /v1.0/users/"+testUID+"/devices":
-		reply(f.devs)
+	case route == "GET /v1.0/iot-01/associated-users/devices":
+		// Paged like the cloud: last_row_key is the index of the next entry.
+		size := f.pageSize
+		if size <= 0 {
+			size, _ = strconv.Atoi(r.URL.Query().Get("size"))
+		}
+		start, _ := strconv.Atoi(r.URL.Query().Get("last_row_key"))
+		end := min(start+size, len(f.devs))
+		page := f.devs[start:end]
+		if page == nil {
+			page = []map[string]any{}
+		}
+		res := map[string]any{"devices": page, "has_more": end < len(f.devs), "total": len(f.devs)}
+		if end < len(f.devs) {
+			res["last_row_key"] = strconv.Itoa(end)
+		}
+		reply(res)
 	case route == "GET /v1.0/devices":
 		var out []map[string]any
 		for _, id := range strings.Split(r.URL.Query().Get("device_ids"), ",") {
