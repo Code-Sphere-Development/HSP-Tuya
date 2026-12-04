@@ -3,9 +3,8 @@
 # hängen. HomeSphere installiert und aktualisiert das Plugin von dort
 # (Verwaltung → Erweiterungen → Plugins → Von GitHub installieren).
 #
-# Das Plugin baut gegen das SDK im (privaten) HomeSphere-Repo: Das Secret
-# HOMESPHERE_READ_TOKEN ist ein Fine-grained Token mit Lesezugriff
-# (Contents: read) nur auf Code-Sphere-Development/HomeSphere.
+# Das Plugin baut gegen das SDK im (öffentlichen) HomeSphere-Repo, fest auf
+# einen Kern-Commit gepinnt.
 name: Release
 
 on:
@@ -27,7 +26,7 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           repository: Code-Sphere-Development/HomeSphere
-          token: ${{ secrets.HOMESPHERE_READ_TOKEN }}
+          ref: 149ef93fbb558a55a0ce5f21d27c609e50b57483 # v0.8.8 (fester Kern-Stand als Commit, nicht verschiebbar)
           path: HomeSphere
           persist-credentials: false
       - uses: actions/setup-go@d8cbb8045d7f43706b9177cceb36c1f91a6644d5 # v7.1.0
