@@ -2,6 +2,8 @@ package main
 
 import (
 	"encoding/base64"
+	"fmt"
+	"math"
 	"reflect"
 	"testing"
 
@@ -153,4 +155,83 @@ func keysOf(specs []capSpec) []string {
 		ks = append(ks, s.cap.Key)
 	}
 	return ks
+}
+
+func TestBitKeyNormalization(t *testing.T) {
+	for in, want := range map[string]string{
+		"Over Current!": "over_current", "a--b  c": "a_b_c", "Überspannung": "berspannung",
+		"日本語": "bit5", "__x__": "x", "../../etc": "etc",
+		"abcdefghijklmnopqrstuvwxyz0123456789": "abcdefghijklmnopqrstuvwxyz012345",
+	} {
+		if got := keyPart(in, 5); got != want {
+			t.Errorf("keyPart(%q) = %q, want %q", in, got, want)
+		}
+	}
+	specs := specsFor("", map[string]*dpSpec{"fault": {Code: "fault", Type: "bitmap", Labels: []string{"Über Spannung", "日本"}}}, "de")
+	if !hasKey(specs, "fault_ber_spannung") || !hasKey(specs, "fault_bit1") {
+		t.Errorf("keys: %v", keysOf(specs))
+	}
+	if n := specByKey(t, specs, "fault_ber_spannung").cap.Name; n != "Störung: Über Spannung" {
+		t.Errorf("name = %q", n)
+	}
+}
+
+func TestBitLimit64(t *testing.T) {
+	var labels []string
+	for i := 0; i < 70; i++ {
+		labels = append(labels, fmt.Sprintf("l%d", i))
+	}
+	specs := specsFor("", map[string]*dpSpec{"fault": {Code: "fault", Type: "bitmap", Labels: labels}}, "de")
+	if len(specs) != 65 || hasKey(specs, "fault_l64") || !hasKey(specs, "fault_l63") {
+		t.Errorf("got %d capabilities", len(specs))
+	}
+	if got := specByKey(t, specs, "fault_l63").state(map[string]any{"fault": float64(1 << 62)}); got["on"] != false {
+		t.Errorf("l63 = %v", got)
+	}
+	if got := specByKey(t, specs, "fault_l62").state(map[string]any{"fault": float64(1 << 62)}); got["on"] != true {
+		t.Errorf("l62 = %v", got)
+	}
+}
+
+func TestBitInvalidValues(t *testing.T) {
+	s := specByKey(t, specsFor("", map[string]*dpSpec{"fault": {Code: "fault", Type: "bitmap", Labels: []string{"a"}}}, "de"), "fault_a")
+	for _, v := range []any{math.NaN(), math.Inf(1), math.Inf(-1), -1.0, 1e19, float64(1 << 63), "1", true, nil} {
+		if got := s.state(map[string]any{"fault": v}); len(got) != 0 {
+			t.Errorf("state(%v) = %v, want unknown", v, got)
+		}
+	}
+	if got := s.state(map[string]any{"fault": 1.0}); got["on"] != true {
+		t.Errorf("valid = %v", got)
+	}
+}
+
+func TestBitCollisions(t *testing.T) {
+	// same normalized label twice, and a label clashing with a DP code
+	dps := map[string]*dpSpec{
+		"fault":   {Code: "fault", Type: "bitmap", Labels: []string{"Over Heat", "over-heat", "x"}},
+		"fault_x": {Code: "fault_x", Type: "integer", Step: 1},
+	}
+	specs := specsFor("", dps, "en")
+	for _, k := range []string{"fault_over_heat", "fault_bit1", "fault_bit2"} {
+		if !hasKey(specs, k) {
+			t.Errorf("%s missing: %v", k, keysOf(specs))
+		}
+	}
+	if s := specByKey(t, specs, "fault_x"); s.cap.Type != pluginsdk.TypeSensor {
+		t.Errorf("fault_x replaced: %+v", s.cap)
+	}
+	if got := specByKey(t, specs, "fault_bit1").state(map[string]any{"fault": 2.0}); got["on"] != true {
+		t.Errorf("bit1 = %v", got)
+	}
+	// fallback taken too: left out, nothing duplicated
+	dps["fault_bit2"] = &dpSpec{Code: "fault_bit2", Type: "integer", Step: 1}
+	count := map[string]int{}
+	for _, s := range specsFor("", dps, "en") {
+		count[s.cap.Key]++
+	}
+	for k, n := range count {
+		if n != 1 {
+			t.Errorf("%s x%d", k, n)
+		}
+	}
 }

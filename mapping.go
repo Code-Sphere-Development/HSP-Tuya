@@ -6,6 +6,8 @@ import (
 	"math"
 	"regexp"
 	"strings"
+	"unicode"
+	"unicode/utf8"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginutil"
@@ -105,7 +107,8 @@ func humanize(code string) string {
 	if s == "" {
 		return code
 	}
-	s = strings.ToUpper(s[:1]) + s[1:]
+	r, n := utf8.DecodeRuneInString(s)
+	s = string(unicode.ToUpper(r)) + s[n:]
 	if num != "" {
 		s += " " + num
 	}

@@ -3,6 +3,7 @@ package main
 import (
 	"encoding/base64"
 	"fmt"
+	"math"
 	"strings"
 
 	"github.com/Code-Sphere-Development/HomeSphere/sdk/go/pluginsdk"
@@ -69,8 +70,11 @@ func derivedSpecs(dps map[string]*dpSpec, existing []capSpec, locale string) []c
 				add(s)
 			}
 		case d.Type == "bitmap":
-			for _, s := range bitSpecs(d, locale) {
-				add(s)
+			for _, b := range bitSpecs(d, locale) {
+				if taken[b.spec.cap.Key] { // fixed fallback, stable as the index is
+					b.spec.cap.Key = fmt.Sprintf("%s_bit%d", d.Code, b.bit)
+				}
+				add(b.spec)
 			}
 		}
 	}
@@ -107,38 +111,78 @@ func phaseSpecs(d *dpSpec, de bool) []capSpec {
 	return out
 }
 
-// bitSpecs makes a binary sensor of every labelled bit of a bitmap DP; a
-// set bit is a problem.
-func bitSpecs(d *dpSpec, locale string) []capSpec {
+// bitSpec is the capability of one bit.
+type bitSpec struct {
+	spec capSpec
+	bit  int
+}
+
+// keyPart turns a label into a key part: lower case, everything but
+// [a-z0-9_] becomes "_", runs of "_" collapse, at most 32 characters. An
+// empty result becomes "bit<N>".
+func keyPart(label string, bit int) string {
+	var b strings.Builder
+	for _, r := range strings.ToLower(label) {
+		if (r >= 'a' && r <= 'z') || (r >= '0' && r <= '9') {
+			b.WriteRune(r)
+		} else if b.Len() > 0 && !strings.HasSuffix(b.String(), "_") {
+			b.WriteByte('_')
+		}
+	}
+	k := b.String()
+	if len(k) > 32 {
+		k = k[:32]
+	}
+	k = strings.Trim(k, "_")
+	if k == "" {
+		return fmt.Sprintf("bit%d", bit)
+	}
+	return k
+}
+
+// bitState reads the bitmap value; ok is false for anything that is not a
+// whole number from 0 to 2^63-1 (including NaN and infinity), so a broken
+// value is "unknown" and never reads as "all bits off".
+func bitState(v any) (uint64, bool) {
+	f, ok := v.(float64)
+	if !ok || math.IsNaN(f) || math.IsInf(f, 0) || f < 0 || f >= 1<<63 {
+		return 0, false
+	}
+	return uint64(f), true
+}
+
+// bitSpecs makes a binary sensor of every labelled bit (at most 64) of a
+// bitmap DP; a set bit is a problem.
+func bitSpecs(d *dpSpec, locale string) []bitSpec {
 	base := humanize(d.Code)
 	if n, ok := capName(locale, d.Code); ok {
 		base = n
 	}
-	var out []capSpec
+	var out []bitSpec
 	for bit, label := range d.Labels {
+		if bit > 63 {
+			break
+		}
 		label := strings.TrimSpace(label)
 		if label == "" {
 			continue
 		}
 		mask := uint64(1) << uint(bit)
-		out = append(out, capSpec{
+		out = append(out, bitSpec{bit: bit, spec: capSpec{
 			cap: pluginsdk.Capability{
-				Key:  d.Code + "_" + label,
+				Key:  d.Code + "_" + keyPart(label, bit),
 				Name: fmt.Sprintf("%s: %s", base, humanize(label)),
 				Type: pluginsdk.TypeBinarySensor,
 			},
 			state: func(st map[string]any) map[string]any {
-				f, ok := st[d.Code].(float64)
-				if !ok || f < 0 {
+				v, ok := bitState(st[d.Code])
+				if !ok {
 					return map[string]any{}
 				}
-				on := uint64(f)&mask != 0
+				on := v&mask != 0
 				return map[string]any{"on": on, "problem": on}
 			},
-		})
-		if bit == 63 {
-			break
-		}
+		}})
 	}
 	return out
 }
