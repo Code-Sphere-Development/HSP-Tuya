@@ -20,6 +20,10 @@ Jede Funktion (Data Point, DP) eines Geräts wird abgebildet:
 Alle übrigen DPs werden generisch abgebildet: schreibbar Boolean als Schalter, Integer als Zahl (min/max/step/Einheit), Enum als
 Auswahl; nur lesbar als Binärsensor, Sensor oder Text-Sensor. Json-, Raw- und unbekannte DPs erscheinen als
 **Diagnose-Funktion** mit dem Rohwert (der Kern legt sie deaktiviert an). Ganzzahlen werden mit `scale` umgerechnet.
+Zusätzlich werden gepackte Werte einzeln gemeldet (die Diagnose-Funktion bleibt): `phase_a`/`phase_b`/`phase_c` (Raw, Base64 mit
+8 Byte: Spannung 2 Byte in 0,1 V, Strom 3 Byte in mA, Leistung 3 Byte in W, Annahme nach Tuyas Standard für Energiemessgeräte) ergeben
+`<code>_voltage` (V), `<code>_current` (A) und `<code>_power` (W); jedes benannte Bit eines Bitmap-DPs (z. B. `fault`) ergibt einen
+Binärsensor `<code>_<label>`, der bei gesetztem Bit „Problem“ meldet. Ein abgeleiteter Schlüssel, der schon vergeben ist, entfällt.
 Die Namen der Funktionen folgen der Systemsprache von HomeSphere (Deutsch oder Englisch, Standard Deutsch), z. B. `pump_reset` →
 „Pumpe zurücksetzen“. Die Tabelle (`names.go`, `names_std.go`) deckt Tuyas Standard-Befehlssätze der gängigen Kategorien ab (Licht,
 Streifen, Schalter, Steckdose, Rollo, Thermostat, Klima-, Luft- und Wassersensoren, Melder, Luftreiniger, Ventilator,

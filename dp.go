@@ -22,6 +22,8 @@ type dpSpec struct {
 	Unit           string
 	// Enum: the allowed values.
 	Range []string
+	// Bitmap: the label of each bit, lowest bit first.
+	Labels []string
 	// Values is the parsed "values" of the specification (nil if empty or
 	// unreadable); json DPs keep their sub-specification there.
 	Values map[string]any
@@ -136,6 +138,13 @@ func newDPSpec(r rawDP, writable bool) *dpSpec {
 			d.Scale = int(s)
 		}
 		d.Unit, _ = d.Values["unit"].(string)
+	case "bitmap":
+		if list, ok := d.Values["label"].([]any); ok {
+			for _, v := range list {
+				s, _ := v.(string)
+				d.Labels = append(d.Labels, s)
+			}
+		}
 	case "enum":
 		if list, ok := d.Values["range"].([]any); ok {
 			for _, v := range list {

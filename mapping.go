@@ -69,7 +69,8 @@ func specsFor(category string, dps map[string]*dpSpec, locale string) []capSpec 
 		specs = append(specs, group(category, dps, used)...)
 	}
 	localizeNames(specs, locale)
-	return uniqueKeys(specs)
+	specs = uniqueKeys(specs)
+	return append(specs, derivedSpecs(dps, specs, locale)...)
 }
 
 func capID(id, key string) string { return id + "/" + key }
